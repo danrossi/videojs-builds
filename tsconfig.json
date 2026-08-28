@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "target": "esnext",
+    "useDefineForClassFields": false,
+    "resolveJsonModule": true,
+    "rootDirs": ["./"],
+    "types": ["vite/client"],
+    "paths": {}
+  },
+  "include": ["src"]
+}
