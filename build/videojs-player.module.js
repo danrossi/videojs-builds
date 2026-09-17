@@ -1,4 +1,4 @@
-/*! @videojs/html - v10.0.0-beta.32 - Fri Aug 28 2026
+/*! @videojs/html - v10.0.0-rc.2 - Thu Sep 17 2026
  * HTML library for building media players
  * player
  * Copyright (c) 2026 Video.JS
@@ -642,7 +642,7 @@ var StoreController = class {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/player/player-controller.js
+//#region node_modules/@videojs/html/dist/default/player/controller.js
 var PlayerController = class {
 	#host;
 	#selector;
@@ -735,8 +735,8 @@ function DestroyMixin(SuperClass) {
 //#region node_modules/@videojs/element/dist/default/reactive-element.js
 var cache$1 = new WeakMap();
 var propertyKeys = new Map();
-var HTMLElementBase = globalThis.HTMLElement ?? class {};
-var ReactiveElement = class extends HTMLElementBase {
+var HTMLElementBase$1 = globalThis.HTMLElement ?? class {};
+var ReactiveElement = class extends HTMLElementBase$1 {
 	static {
 		this.properties = {};
 	}
@@ -904,9 +904,18 @@ function setPlayerConfigValue(store, entry, value) {
 	action(value);
 }
 //#endregion
-//#region node_modules/@videojs/utils/dist/string/escape-html.js
-function escapeHtml(str) {
-	return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/`/g, "&#96;");
+//#region node_modules/@videojs/core/dist/default/dom/media-action-value.js
+function getMediaInputActionValue(action, key, value) {
+	if (!isUndefined(value)) return value;
+	const normalizedKey = key?.toLowerCase();
+	if (action === "seekStep") return normalizedKey === "arrowleft" || normalizedKey === "j" ? -10 : 10;
+	if (action === "volumeStep") return normalizedKey === "arrowdown" ? -.05 : 5 / 100;
+}
+//#endregion
+//#region node_modules/@videojs/core/dist/default/dom/gesture/action-value.js
+function getGestureActionValue(action, region, value) {
+	if (action === "seekStep" && isUndefined(value) && region === "left") return -10;
+	return getMediaInputActionValue(action, void 0, value);
 }
 //#endregion
 //#region node_modules/@videojs/utils/dist/dom/attributes.js
@@ -934,6 +943,22 @@ function findElementChild(parent, predicate) {
 	for (let index = 0; index < parent.children.length; index++) {
 		const child = parent.children.item(index);
 		if (child && predicate(child, index)) return child;
+	}
+	return null;
+}
+function getComposedChildren(parent) {
+	if (parent instanceof HTMLSlotElement) {
+		const assigned = parent.assignedElements();
+		if (assigned.length > 0) return assigned;
+	}
+	return [...parent.children];
+}
+function findComposedElement(root, predicate) {
+	const children = getComposedChildren(root);
+	for (const [index, child] of children.entries()) {
+		if (predicate(child, index)) return child;
+		const nested = findComposedElement(child, predicate);
+		if (nested) return nested;
 	}
 	return null;
 }
@@ -982,6 +1007,9 @@ function isDocument(value) {
 }
 function isShadowRoot(value) {
 	return value instanceof Node && value.nodeType === 11 && "host" in value;
+}
+function isHTMLImageElement(value) {
+	return value instanceof HTMLImageElement;
 }
 //#endregion
 //#region node_modules/@videojs/utils/dist/dom/walk-ancestors.js
@@ -1626,9 +1654,32 @@ var MediaError = class MediaError extends Error {
 	}
 };
 //#endregion
+//#region node_modules/@videojs/media/dist/default/core/types.js
+var MediaReadyState = {
+	HAVE_NOTHING: 0,
+	HAVE_METADATA: 1,
+	HAVE_CURRENT_DATA: 2,
+	HAVE_FUTURE_DATA: 3,
+	HAVE_ENOUGH_DATA: 4
+};
+var MediaStreamTypes = {
+	ON_DEMAND: "on-demand",
+	LIVE: "live",
+	UNKNOWN: "unknown"
+};
+//#endregion
 //#region node_modules/@videojs/media/dist/default/core/predicate.js
 function hasMetadata(media) {
-	return media.readyState >= 1;
+	return media.readyState >= MediaReadyState.HAVE_METADATA;
+}
+function getTimeRangeEnd(media) {
+	if (Number.isFinite(media.duration) && media.duration > 0) return media.duration;
+	const end = media.seekable.at(-1)?.[1];
+	if (end === void 0 || !Number.isFinite(end) || end <= 0) return 0;
+	return end;
+}
+function hasTimeRange(media) {
+	return getTimeRangeEnd(media) > 0;
 }
 function isMediaPauseCapable(value) {
 	if (!isObject(value)) return false;
@@ -1711,13 +1762,6 @@ function isQuerySelectorAllCapable(value) {
 	return isObject(value) && "querySelectorAll" in value && isFunction(value.querySelectorAll);
 }
 //#endregion
-//#region node_modules/@videojs/media/dist/default/core/types.js
-var MediaStreamTypes = {
-	ON_DEMAND: "on-demand",
-	LIVE: "live",
-	UNKNOWN: "unknown"
-};
-//#endregion
 //#region node_modules/@videojs/core/dist/default/dom/store/features/audio-track.js
 function getTrackValue$1(track, index) {
 	return track.id || String(index);
@@ -1789,10 +1833,29 @@ var bufferFeature = definePlayerFeature({
 			seekable: serializeTimeRanges(media.seekable)
 		});
 		sync();
+		listen(media, "loadedmetadata", sync, { signal });
+		listen(media, "durationchange", sync, { signal });
 		listen(media, "progress", sync, { signal });
 		listen(media, "emptied", sync, { signal });
 	}
 });
+//#endregion
+//#region node_modules/@videojs/core/dist/default/dom/ui/interaction-lock.js
+var locks = new WeakMap();
+function lockInteractions(element) {
+	locks.set(element, (locks.get(element) ?? 0) + 1);
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		const count = locks.get(element) ?? 0;
+		if (count <= 1) locks.delete(element);
+		else locks.set(element, count - 1);
+	};
+}
+function isInteractionLocked(element) {
+	return (locks.get(element) ?? 0) > 0;
+}
 //#endregion
 //#region node_modules/@videojs/core/dist/default/dom/gesture/region.js
 function resolveRegion(clientX, containerRect, activeRegions) {
@@ -1835,19 +1898,22 @@ var GestureCoordinator = class {
 		return () => this.#subscribers.delete(callback);
 	}
 	claimsTap(event, action) {
+		if (isInteractionLocked(this.#target)) return true;
 		if (isInteractiveTarget(event)) return false;
 		return this.#bindings.some((b) => b.type === "tap" && b.action === action && (!b.pointer || b.pointer === event.pointerType));
 	}
 	add(binding) {
+		const value = getGestureActionValue(binding.action ?? "", binding.region, binding.value);
 		const wrapped = {
 			...binding,
+			value,
 			onActivate: (event) => {
 				if (this.#subscribers.size > 0) {
 					const activateEvent = {
 						type: binding.type,
 						source: "gesture",
 						action: binding.action,
-						value: binding.value,
+						value,
 						region: binding.region,
 						pointer: binding.pointer,
 						event
@@ -1877,10 +1943,18 @@ var GestureCoordinator = class {
 		const { signal } = this.#disconnect;
 		let pointerDownTime = 0;
 		listen(this.#target, "pointerdown", (event) => {
+			if (isInteractionLocked(this.#target)) {
+				pointerDownTime = 0;
+				return;
+			}
 			if (event.button !== 0) return;
 			pointerDownTime = Date.now();
 		}, { signal });
 		listen(this.#target, "pointerup", (event) => {
+			if (isInteractionLocked(this.#target)) {
+				pointerDownTime = 0;
+				return;
+			}
 			if (event.button !== 0) return;
 			if (Date.now() - pointerDownTime > TAP_THRESHOLD$1) return;
 			if (isInteractiveTarget(event)) return;
@@ -2066,6 +2140,7 @@ var controlsFeature = definePlayerFeature({
 		listen(container, "pointermove", onPointerMove, { signal });
 		listen(container, "pointerdown", onPointerDown, { signal });
 		listen(container, "pointerup", onPointerUp, { signal });
+		listen(container, "keydown", setActive, { signal });
 		listen(container, "keyup", setActive, { signal });
 		listen(container, "focusin", () => {
 			if (isRecentTouch()) return;
@@ -2353,6 +2428,7 @@ var pipFeature = definePlayerFeature({
 		pipAvailability: "unavailable",
 		async requestPictureInPicture() {
 			const { media, container } = target();
+			if (!isMediaSourceCapable(media) || !hasMetadata(media)) return;
 			if (isFullscreen(container, media)) await exitFullscreen(media);
 			return requestPictureInPicture(media);
 		},
@@ -2363,17 +2439,24 @@ var pipFeature = definePlayerFeature({
 		async togglePictureInPicture() {
 			const { media, container } = target();
 			if (isPictureInPicture(media)) return exitPictureInPicture(media);
+			if (!isMediaSourceCapable(media) || !hasMetadata(media)) return;
 			if (isFullscreen(container, media)) await exitFullscreen(media);
 			return requestPictureInPicture(media);
 		}
 	}),
 	attach({ target, signal, set }) {
 		const { media } = target;
-		set({ pipAvailability: isPictureInPictureEnabled() && isPictureInPictureCapable(media) ? "available" : "unsupported" });
-		const sync = () => set({ pip: isPictureInPicture(media) });
+		const supported = isPictureInPictureEnabled() && isPictureInPictureCapable(media);
+		const sync = () => set({
+			pip: isPictureInPicture(media),
+			pipAvailability: supported ? isMediaSourceCapable(media) && hasMetadata(media) ? "available" : "unavailable" : "unsupported"
+		});
 		sync();
 		listen(media, "enterpictureinpicture", sync, { signal });
 		listen(media, "leavepictureinpicture", sync, { signal });
+		listen(media, "loadstart", sync, { signal });
+		listen(media, "loadedmetadata", sync, { signal });
+		listen(media, "emptied", sync, { signal });
 		if ("webkitPresentationMode" in media) listen(media, "webkitpresentationmodechanged", sync, { signal });
 	}
 });
@@ -2407,20 +2490,33 @@ var playbackFeature = definePlayerFeature({
 	attach({ target, signal, set }) {
 		const { media } = target;
 		if (!isMediaPauseCapable(media) || !isMediaSeekCapable(media) || !isMediaSourceCapable(media)) return;
-		const sync = () => set({
-			paused: media.paused,
-			ended: media.ended,
-			started: !media.paused || media.currentTime > 0,
-			waiting: media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !media.paused
-		});
+		let starvedAt = null;
+		const sync = () => {
+			const starved = media.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !media.paused;
+			if (!starved) starvedAt = null;
+			else starvedAt ??= media.currentTime;
+			set({
+				paused: media.paused,
+				ended: media.ended,
+				started: !media.paused || media.currentTime > 0,
+				waiting: starved && starvedAt === media.currentTime
+			});
+		};
+		const starve = () => {
+			starvedAt = media.currentTime;
+			sync();
+		};
 		sync();
-		listen(media, "emptied", sync, { signal });
-		listen(media, "play", sync, { signal });
+		listen(media, "emptied", starve, { signal });
+		listen(media, "play", starve, { signal });
 		listen(media, "pause", sync, { signal });
 		listen(media, "ended", sync, { signal });
 		listen(media, "playing", sync, { signal });
-		listen(media, "waiting", sync, { signal });
+		listen(media, "waiting", starve, { signal });
+		listen(media, "seeking", starve, { signal });
 		listen(media, "seeked", sync, { signal });
+		listen(media, "canplay", sync, { signal });
+		listen(media, "timeupdate", sync, { signal });
 	}
 });
 //#endregion
@@ -2784,7 +2880,8 @@ var en_default = {
 		showRemaining: "Show remaining time, {duration}.",
 		toggleElapsed: "Toggle between elapsed and remaining time.",
 		toggleDuration: "Toggle between duration and remaining time.",
-		position: "{current} of {duration}"
+		position: "{current} of {duration}",
+		unknown: "Media not loaded, unknown time."
 	},
 	playback: { rate: "Playback rate {rate}" },
 	volume: {
@@ -2972,7 +3069,8 @@ var init_ar = __esmMin((() => {
 			showRemaining: "عرض الوقت المتبقي, {duration}.",
 			toggleElapsed: "التبديل بين الوقت المنقضي والوقت المتبقي.",
 			toggleDuration: "التبديل بين المدة والوقت المتبقي.",
-			position: "{current} من {duration}"
+			position: "{current} من {duration}",
+			unknown: "الوسائط غير محملة، الوقت غير معلوم."
 		},
 		playback: { rate: "سرعة التشغيل {rate}" },
 		volume: {
@@ -3078,7 +3176,8 @@ var init_az = __esmMin((() => {
 			showRemaining: "Qalan vaxtı göstər, {duration}.",
 			toggleElapsed: "Keçən vaxt və qalan vaxt arasında keçid edin.",
 			toggleDuration: "Müddət və qalan vaxt arasında keçid edin.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Media yüklənməyib, vaxt məlum deyil."
 		},
 		playback: { rate: "Oynatma sürəti {rate}" },
 		volume: {
@@ -3184,7 +3283,8 @@ var init_bs = __esmMin((() => {
 			showRemaining: "Prikaži preostalo vrijeme, {duration}.",
 			toggleElapsed: "Prebacivanje između proteklog i preostalog vremena.",
 			toggleDuration: "Prebacivanje između trajanja i preostalog vremena.",
-			position: "{current} od {duration}"
+			position: "{current} od {duration}",
+			unknown: "Medij nije učitan, vrijeme nije poznato."
 		},
 		playback: { rate: "Stopa reprodukcije {rate}" },
 		volume: {
@@ -3290,7 +3390,8 @@ var init_bg = __esmMin((() => {
 			showRemaining: "Показване на оставащото време, {duration}.",
 			toggleElapsed: "Превключване между изминалото и оставащото време.",
 			toggleDuration: "Превключване между продължителността и оставащото време.",
-			position: "{current} от {duration}"
+			position: "{current} от {duration}",
+			unknown: "Медията не е заредена, времето е неизвестно."
 		},
 		playback: { rate: "Скорост на възпроизвеждане {rate}" },
 		volume: {
@@ -3396,7 +3497,8 @@ var init_bn = __esmMin((() => {
 			showRemaining: "বাকি সময় দেখান, {duration}.",
 			toggleElapsed: "অতিক্রান্ত সময় ও বাকি সময়ের মধ্যে টগল করুন।",
 			toggleDuration: "মোট সময় ও বাকি সময়ের মধ্যে টগল করুন।",
-			position: "{duration} এর মধ্যে {current}"
+			position: "{duration} এর মধ্যে {current}",
+			unknown: "মিডিয়া লোড হয়নি, সময় অজানা।"
 		},
 		playback: { rate: "প্লেব্যাক রেট {rate}" },
 		volume: {
@@ -3502,7 +3604,8 @@ var init_ca = __esmMin((() => {
 			showRemaining: "Mostra el temps restant, {duration}.",
 			toggleElapsed: "Alterna entre el temps transcorregut i el temps restant.",
 			toggleDuration: "Alterna entre la durada i el temps restant.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Contingut multimèdia no carregat, temps desconegut."
 		},
 		playback: { rate: "Velocitat de reproducció {rate}" },
 		volume: {
@@ -3608,7 +3711,8 @@ var init_cs = __esmMin((() => {
 			showRemaining: "Zobrazit zbývající čas, {duration}.",
 			toggleElapsed: "Přepínání mezi uplynulým a zbývajícím časem.",
 			toggleDuration: "Přepínání mezi dobou trvání a zbývajícím časem.",
-			position: "{current} z {duration}"
+			position: "{current} z {duration}",
+			unknown: "Médium se nenačetlo, čas není známý."
 		},
 		playback: { rate: "Rychlost přehrávání {rate}" },
 		volume: {
@@ -3714,7 +3818,8 @@ var init_cy = __esmMin((() => {
 			showRemaining: "Dangos yr amser sy'n weddill, {duration}.",
 			toggleElapsed: "Toglo rhwng yr amser a aeth heibio a'r amser sy'n weddill.",
 			toggleDuration: "Toglo rhwng yr hyd a'r amser sy'n weddill.",
-			position: "{current} o {duration}"
+			position: "{current} o {duration}",
+			unknown: "Nid yw'r cyfrwng wedi llwytho, amser anhysbys."
 		},
 		playback: { rate: "Cyfradd Chwarae {rate}" },
 		volume: {
@@ -3820,7 +3925,8 @@ var init_da = __esmMin((() => {
 			showRemaining: "Vis resterende tid, {duration}.",
 			toggleElapsed: "Skift mellem forløbet og resterende tid.",
 			toggleDuration: "Skift mellem varighed og resterende tid.",
-			position: "{current} af {duration}"
+			position: "{current} af {duration}",
+			unknown: "Mediet er ikke indlæst, tidspunktet er ukendt."
 		},
 		playback: { rate: "Afspilningsrate {rate}" },
 		volume: {
@@ -3926,7 +4032,8 @@ var init_de = __esmMin((() => {
 			showRemaining: "Verbleibende Zeit anzeigen, {duration}.",
 			toggleElapsed: "Zwischen verstrichener und verbleibender Zeit wechseln.",
 			toggleDuration: "Zwischen Dauer und verbleibender Zeit wechseln.",
-			position: "{current} von {duration}"
+			position: "{current} von {duration}",
+			unknown: "Medien nicht geladen, unbekannte Zeit."
 		},
 		playback: { rate: "Wiedergabegeschwindigkeit {rate}" },
 		volume: {
@@ -4032,7 +4139,8 @@ var init_el = __esmMin((() => {
 			showRemaining: "Εμφάνιση υπολειπόμενου χρόνου, {duration}.",
 			toggleElapsed: "Εναλλαγή μεταξύ χρόνου που πέρασε και χρόνου που απομένει.",
 			toggleDuration: "Εναλλαγή μεταξύ διάρκειας και χρόνου που απομένει.",
-			position: "{current} από {duration}"
+			position: "{current} από {duration}",
+			unknown: "Το πολυμέσο δεν φορτώθηκε, άγνωστη διάρκεια."
 		},
 		playback: { rate: "Ρυθμός αναπαραγωγής {rate}" },
 		volume: {
@@ -4138,7 +4246,8 @@ var init_es = __esmMin((() => {
 			showRemaining: "Mostrar tiempo restante, {duration}.",
 			toggleElapsed: "Alternar entre el tiempo transcurrido y el tiempo restante.",
 			toggleDuration: "Alternar entre la duración y el tiempo restante.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Contenido multimedia no cargado, tiempo desconocido."
 		},
 		playback: { rate: "Velocidad de reproducción {rate}" },
 		volume: {
@@ -4244,7 +4353,8 @@ var init_et = __esmMin((() => {
 			showRemaining: "Kuva järelejäänud aeg, {duration}.",
 			toggleElapsed: "Lülita möödunud ja järelejäänud aja vahel.",
 			toggleDuration: "Lülita kestuse ja järelejäänud aja vahel.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Meedium pole laaditud, aeg teadmata."
 		},
 		playback: { rate: "Taasesituse kiirus {rate}" },
 		volume: {
@@ -4350,7 +4460,8 @@ var init_eu = __esmMin((() => {
 			showRemaining: "Erakutsi geratzen den denbora, {duration}.",
 			toggleElapsed: "Txandakatu igarotako denboraren eta geratzen den denboraren artean.",
 			toggleDuration: "Txandakatu iraupenaren eta geratzen den denboraren artean.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Multimedia ez da kargatu, ordu ezezaguna."
 		},
 		playback: { rate: "Abiadura {rate}" },
 		volume: {
@@ -4456,7 +4567,8 @@ var init_fa = __esmMin((() => {
 			showRemaining: "نمایش زمان باقی‌مانده, {duration}.",
 			toggleElapsed: "تغییر بین زمان سپری‌شده و زمان باقی‌مانده.",
 			toggleDuration: "تغییر بین مدت‌زمان و زمان باقی‌مانده.",
-			position: "{current} از {duration}"
+			position: "{current} از {duration}",
+			unknown: "رسانه بارگذاری نشده، زمان نامشخص."
 		},
 		playback: { rate: "سرعت پخش {rate}" },
 		volume: {
@@ -4562,7 +4674,8 @@ var init_fi = __esmMin((() => {
 			showRemaining: "Näytä jäljellä oleva aika, {duration}.",
 			toggleElapsed: "Vaihda kuluneen ja jäljellä olevan ajan välillä.",
 			toggleDuration: "Vaihda keston ja jäljellä olevan ajan välillä.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Mediaa ei ole ladattu, aika ei ole tiedossa."
 		},
 		playback: { rate: "Toistonopeus {rate}" },
 		volume: {
@@ -4668,7 +4781,8 @@ var init_fr = __esmMin((() => {
 			showRemaining: "Afficher le temps restant, {duration}.",
 			toggleElapsed: "Basculer entre le temps écoulé et le temps restant.",
 			toggleDuration: "Basculer entre la durée et le temps restant.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Média non chargé, durée inconnue."
 		},
 		playback: { rate: "Vitesse de lecture {rate}" },
 		volume: {
@@ -4774,7 +4888,8 @@ var init_gd = __esmMin((() => {
 			showRemaining: "Seall an ùine air fhàgail, {duration}.",
 			toggleElapsed: "Toglaich eadar an ùine a chaidh seachad agus an ùine air fhàgail.",
 			toggleDuration: "Toglaich eadar an fhaid agus an ùine air fhàgail.",
-			position: "{current} à {duration}"
+			position: "{current} à {duration}",
+			unknown: "Cha deach na meadhanan a luchdadh, àm neo-aithnichte."
 		},
 		playback: { rate: "Reat cluich {rate}" },
 		volume: {
@@ -4880,7 +4995,8 @@ var init_gl = __esmMin((() => {
 			showRemaining: "Amosar tempo restante, {duration}.",
 			toggleElapsed: "Alternar entre o tempo transcorrido e o tempo restante.",
 			toggleDuration: "Alternar entre a duración e o tempo restante.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Contido multimedia non cargado, tempo descoñecido."
 		},
 		playback: { rate: "Velocidade de reprodución {rate}" },
 		volume: {
@@ -4986,7 +5102,8 @@ var init_he = __esmMin((() => {
 			showRemaining: "הצג זמן שנותר, {duration}.",
 			toggleElapsed: "החלף בין הזמן שחלף לזמן שנותר.",
 			toggleDuration: "החלף בין משך הזמן לזמן שנותר.",
-			position: "{current} מתוך {duration}"
+			position: "{current} מתוך {duration}",
+			unknown: "המדיה לא נטענה, זמן לא ידוע."
 		},
 		playback: { rate: "קצב ניגון {rate}" },
 		volume: {
@@ -5092,7 +5209,8 @@ var init_hi = __esmMin((() => {
 			showRemaining: "शेष समय दिखाएँ, {duration}.",
 			toggleElapsed: "बीते समय और शेष समय के बीच टॉगल करें।",
 			toggleDuration: "अवधि और शेष समय के बीच टॉगल करें।",
-			position: "{duration} में से {current}"
+			position: "{duration} में से {current}",
+			unknown: "मीडिया लोड नहीं हुआ, समय अज्ञात है।"
 		},
 		playback: { rate: "चलाने की दर {rate}" },
 		volume: {
@@ -5198,7 +5316,8 @@ var init_hr = __esmMin((() => {
 			showRemaining: "Prikaži preostalo vrijeme, {duration}.",
 			toggleElapsed: "Prebacivanje između proteklog i preostalog vremena.",
 			toggleDuration: "Prebacivanje između trajanja i preostalog vremena.",
-			position: "{current} od {duration}"
+			position: "{current} od {duration}",
+			unknown: "Medijski sadržaj nije učitan, vrijeme nije poznato."
 		},
 		playback: { rate: "Stopa reprodukcije {rate}" },
 		volume: {
@@ -5304,7 +5423,8 @@ var init_hu = __esmMin((() => {
 			showRemaining: "Hátralévő idő megjelenítése, {duration}.",
 			toggleElapsed: "Váltás az eltelt és a hátralévő idő között.",
 			toggleDuration: "Váltás az időtartam és a hátralévő idő között.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "A média nem töltődött be, ismeretlen hossz."
 		},
 		playback: { rate: "Lejátszási sebesség {rate}" },
 		volume: {
@@ -5410,7 +5530,8 @@ var init_id = __esmMin((() => {
 			showRemaining: "Tampilkan waktu tersisa, {duration}.",
 			toggleElapsed: "Beralih antara waktu berlalu dan waktu tersisa.",
 			toggleDuration: "Beralih antara durasi dan waktu tersisa.",
-			position: "{current} dari {duration}"
+			position: "{current} dari {duration}",
+			unknown: "Media belum dimuat, waktu tidak diketahui."
 		},
 		playback: { rate: "Kecepatan pemutaran {rate}" },
 		volume: {
@@ -5516,7 +5637,8 @@ var init_it = __esmMin((() => {
 			showRemaining: "Mostra tempo rimanente, {duration}.",
 			toggleElapsed: "Alterna tra il tempo trascorso e il tempo rimanente.",
 			toggleDuration: "Alterna tra la durata e il tempo rimanente.",
-			position: "{current} di {duration}"
+			position: "{current} di {duration}",
+			unknown: "Contenuto multimediale non caricato, tempo sconosciuto."
 		},
 		playback: { rate: "Velocità di riproduzione {rate}" },
 		volume: {
@@ -5622,7 +5744,8 @@ var init_ja = __esmMin((() => {
 			showRemaining: "残り時間を表示, {duration}.",
 			toggleElapsed: "経過時間と残り時間を切り替えます。",
 			toggleDuration: "再生時間と残り時間を切り替えます。",
-			position: "{duration}の{current}"
+			position: "{duration}の{current}",
+			unknown: "メディアが読み込まれていないため、時間は不明です。"
 		},
 		playback: { rate: "再生レート {rate}" },
 		volume: {
@@ -5728,7 +5851,8 @@ var init_ko = __esmMin((() => {
 			showRemaining: "남은 시간 표시, {duration}.",
 			toggleElapsed: "경과 시간과 남은 시간 사이를 전환합니다.",
 			toggleDuration: "재생 시간과 남은 시간 사이를 전환합니다.",
-			position: "{duration} 중 {current}"
+			position: "{duration} 중 {current}",
+			unknown: "미디어를 불러오지 못했습니다. 재생 시간을 확인할 수 없습니다."
 		},
 		playback: { rate: "재생 속도 {rate}" },
 		volume: {
@@ -5834,7 +5958,8 @@ var init_lt = __esmMin((() => {
 			showRemaining: "Rodyti likusį laiką, {duration}.",
 			toggleElapsed: "Perjungti praėjusį ir likusį laiką.",
 			toggleDuration: "Perjungti trukmę ir likusį laiką.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Medija neįkelta, laikas nežinomas."
 		},
 		playback: { rate: "Atkūrimo greitis {rate}" },
 		volume: {
@@ -5940,7 +6065,8 @@ var init_lv = __esmMin((() => {
 			showRemaining: "Rādīt atlikušo laiku, {duration}.",
 			toggleElapsed: "Pārslēgties starp pagājušo un atlikušo laiku.",
 			toggleDuration: "Pārslēgties starp ilgumu un atlikušo laiku.",
-			position: "{current} no {duration}"
+			position: "{current} no {duration}",
+			unknown: "Multivide nav ielādēta, laiks nav zināms."
 		},
 		playback: { rate: "Atskaņošanas ātrums {rate}" },
 		volume: {
@@ -6046,7 +6172,8 @@ var init_mr = __esmMin((() => {
 			showRemaining: "उरलेला वेळ दाखवा, {duration}.",
 			toggleElapsed: "गेलेला वेळ आणि उरलेला वेळ यांमध्ये टॉगल करा.",
 			toggleDuration: "कालावधी आणि उरलेला वेळ यांमध्ये टॉगल करा.",
-			position: "{duration} पैकी {current}"
+			position: "{duration} पैकी {current}",
+			unknown: "मीडिया लोड झालेला नाही, वेळ अज्ञात आहे."
 		},
 		playback: { rate: "प्लेबॅक दर {rate}" },
 		volume: {
@@ -6152,7 +6279,8 @@ var init_nb = __esmMin((() => {
 			showRemaining: "Vis gjenstående tid, {duration}.",
 			toggleElapsed: "Bytt mellom avspilt og gjenstående tid.",
 			toggleDuration: "Bytt mellom varighet og gjenstående tid.",
-			position: "{current} av {duration}"
+			position: "{current} av {duration}",
+			unknown: "Mediet er ikke lastet inn, ukjent tid."
 		},
 		playback: { rate: "Avspillingshastighet {rate}" },
 		volume: {
@@ -6258,7 +6386,8 @@ var init_nl = __esmMin((() => {
 			showRemaining: "Resterende tijd tonen, {duration}.",
 			toggleElapsed: "Schakel tussen verstreken en resterende tijd.",
 			toggleDuration: "Schakel tussen duur en resterende tijd.",
-			position: "{current} van {duration}"
+			position: "{current} van {duration}",
+			unknown: "Media niet geladen, onbekende tijd."
 		},
 		playback: { rate: "Afspeelsnelheid {rate}" },
 		volume: {
@@ -6364,7 +6493,8 @@ var init_nn = __esmMin((() => {
 			showRemaining: "Vis tid att, {duration}.",
 			toggleElapsed: "Byt mellom avspelt tid og tid att.",
 			toggleDuration: "Byt mellom varigheit og tid att.",
-			position: "{current} av {duration}"
+			position: "{current} av {duration}",
+			unknown: "Mediet er ikkje lasta inn, ukjend tid."
 		},
 		playback: { rate: "Avspelingshastigheit {rate}" },
 		volume: {
@@ -6470,7 +6600,8 @@ var init_ne = __esmMin((() => {
 			showRemaining: "बाँकी समय देखाउनुहोस्, {duration}.",
 			toggleElapsed: "बितेको समय र बाँकी समयबीच टगल गर्नुहोस्।",
 			toggleDuration: "अवधि र बाँकी समयबीच टगल गर्नुहोस्।",
-			position: "{duration} मध्ये {current}"
+			position: "{duration} मध्ये {current}",
+			unknown: "मिडिया लोड भएको छैन, समय अज्ञात छ।"
 		},
 		playback: { rate: "प्लेब्याक दर {rate}" },
 		volume: {
@@ -6576,7 +6707,8 @@ var init_oc = __esmMin((() => {
 			showRemaining: "Afichar lo temps que demòra, {duration}.",
 			toggleElapsed: "Alternar entre lo temps passat e lo temps que demòra.",
 			toggleDuration: "Alternar entre la durada e lo temps que demòra.",
-			position: "{current} sus {duration}"
+			position: "{current} sus {duration}",
+			unknown: "Mèdia pas cargat, temps desconegut."
 		},
 		playback: { rate: "Velocitat de lectura {rate}" },
 		volume: {
@@ -6682,7 +6814,8 @@ var init_pl = __esmMin((() => {
 			showRemaining: "Pokaż pozostały czas, {duration}.",
 			toggleElapsed: "Przełącz między czasem, który upłynął, a pozostałym czasem.",
 			toggleDuration: "Przełącz między czasem trwania a pozostałym czasem.",
-			position: "{current} z {duration}"
+			position: "{current} z {duration}",
+			unknown: "Multimedia nie zostały załadowane, czas jest nieznany."
 		},
 		playback: { rate: "Prędkość odtwarzania {rate}" },
 		volume: {
@@ -6788,7 +6921,8 @@ var init_pt_BR = __esmMin((() => {
 			showRemaining: "Mostrar tempo restante, {duration}.",
 			toggleElapsed: "Alternar entre o tempo decorrido e o tempo restante.",
 			toggleDuration: "Alternar entre a duração e o tempo restante.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Mídia não carregada, o tempo é desconhecido."
 		},
 		playback: { rate: "Velocidade {rate}" },
 		volume: {
@@ -6894,7 +7028,8 @@ var init_pt_PT = __esmMin((() => {
 			showRemaining: "Mostrar tempo restante, {duration}.",
 			toggleElapsed: "Alternar entre o tempo decorrido e o tempo restante.",
 			toggleDuration: "Alternar entre a duração e o tempo restante.",
-			position: "{current} de {duration}"
+			position: "{current} de {duration}",
+			unknown: "Conteúdo multimédia não carregado, tempo desconhecido."
 		},
 		playback: { rate: "Velocidade de reprodução {rate}" },
 		volume: {
@@ -7000,7 +7135,8 @@ var init_ro = __esmMin((() => {
 			showRemaining: "Afișează timpul rămas, {duration}.",
 			toggleElapsed: "Comută între timpul scurs și timpul rămas.",
 			toggleDuration: "Comută între durată și timpul rămas.",
-			position: "{current} din {duration}"
+			position: "{current} din {duration}",
+			unknown: "Fișierul media nu s-a încărcat, durată necunoscută."
 		},
 		playback: { rate: "Rată de redare {rate}" },
 		volume: {
@@ -7106,7 +7242,8 @@ var init_ru = __esmMin((() => {
 			showRemaining: "Показать оставшееся время, {duration}.",
 			toggleElapsed: "Переключение между прошедшим и оставшимся временем.",
 			toggleDuration: "Переключение между продолжительностью и оставшимся временем.",
-			position: "{current} из {duration}"
+			position: "{current} из {duration}",
+			unknown: "Медиафайл не загружен, время неизвестно."
 		},
 		playback: { rate: "Скорость воспроизведения {rate}" },
 		volume: {
@@ -7212,7 +7349,8 @@ var init_sk = __esmMin((() => {
 			showRemaining: "Zobraziť zostávajúci čas, {duration}.",
 			toggleElapsed: "Prepínanie medzi uplynulým a zostávajúcim časom.",
 			toggleDuration: "Prepínanie medzi trvaním a zostávajúcim časom.",
-			position: "{current} z {duration}"
+			position: "{current} z {duration}",
+			unknown: "Médium sa nenačítalo, čas nie je známy."
 		},
 		playback: { rate: "Rýchlosť prehrávania {rate}" },
 		volume: {
@@ -7318,7 +7456,8 @@ var init_sl = __esmMin((() => {
 			showRemaining: "Prikaži preostali čas, {duration}.",
 			toggleElapsed: "Preklopi med preteklim in preostalim časom.",
 			toggleDuration: "Preklopi med trajanjem in preostalim časom.",
-			position: "{current} od {duration}"
+			position: "{current} od {duration}",
+			unknown: "Predstavnostna vsebina se ni naložila, čas ni znan."
 		},
 		playback: { rate: "Hitrost predvajanja {rate}" },
 		volume: {
@@ -7424,7 +7563,8 @@ var init_sr = __esmMin((() => {
 			showRemaining: "Prikaži preostalo vreme, {duration}.",
 			toggleElapsed: "Prebacivanje između proteklog i preostalog vremena.",
 			toggleDuration: "Prebacivanje između trajanja i preostalog vremena.",
-			position: "{current} od {duration}"
+			position: "{current} od {duration}",
+			unknown: "Медијски садржај није учитан, време није познато."
 		},
 		playback: { rate: "Stopa reprodukcije {rate}" },
 		volume: {
@@ -7530,7 +7670,8 @@ var init_sv = __esmMin((() => {
 			showRemaining: "Visa återstående tid, {duration}.",
 			toggleElapsed: "Växla mellan förfluten och återstående tid.",
 			toggleDuration: "Växla mellan varaktighet och återstående tid.",
-			position: "{current} av {duration}"
+			position: "{current} av {duration}",
+			unknown: "Mediet laddades inte, okänd tid."
 		},
 		playback: { rate: "Uppspelningshastighet {rate}" },
 		volume: {
@@ -7636,7 +7777,8 @@ var init_te = __esmMin((() => {
 			showRemaining: "మిగిలిన సమయం చూపు, {duration}.",
 			toggleElapsed: "గడిచిన సమయం మరియు మిగిలిన సమయం మధ్య మార్చండి.",
 			toggleDuration: "నిడివి మరియు మిగిలిన సమయం మధ్య మార్చండి.",
-			position: "{current} యొక్క {duration}"
+			position: "{current} యొక్క {duration}",
+			unknown: "మీడియా లోడ్ కాలేదు, సమయం తెలియదు."
 		},
 		playback: { rate: "ప్లేబ్యాక్ రేట్ {rate}" },
 		volume: {
@@ -7742,7 +7884,8 @@ var init_th = __esmMin((() => {
 			showRemaining: "แสดงเวลาที่เหลือ, {duration}.",
 			toggleElapsed: "สลับระหว่างเวลาที่ผ่านไปกับเวลาที่เหลือ",
 			toggleDuration: "สลับระหว่างระยะเวลากับเวลาที่เหลือ",
-			position: "{current} ของ {duration}"
+			position: "{current} ของ {duration}",
+			unknown: "ไม่ได้โหลดสื่อ ไม่ทราบเวลา"
 		},
 		playback: { rate: "อัตราการเล่น {rate}" },
 		volume: {
@@ -7848,7 +7991,8 @@ var init_tr = __esmMin((() => {
 			showRemaining: "Kalan süreyi göster, {duration}.",
 			toggleElapsed: "Geçen süre ile kalan süre arasında geçiş yapın.",
 			toggleDuration: "Toplam süre ile kalan süre arasında geçiş yapın.",
-			position: "{current} / {duration}"
+			position: "{current} / {duration}",
+			unknown: "Medya yüklenmedi, süre bilinmiyor."
 		},
 		playback: { rate: "Oynatma Hızı {rate}" },
 		volume: {
@@ -7954,7 +8098,8 @@ var init_uk = __esmMin((() => {
 			showRemaining: "Показати час, що залишився, {duration}.",
 			toggleElapsed: "Перемикання між минулим часом і часом, що залишився.",
 			toggleDuration: "Перемикання між тривалістю і часом, що залишився.",
-			position: "{current} з {duration}"
+			position: "{current} з {duration}",
+			unknown: "Медіафайл не завантажено, час невідомий."
 		},
 		playback: { rate: "Швидкість відтворення {rate}" },
 		volume: {
@@ -8060,7 +8205,8 @@ var init_vi = __esmMin((() => {
 			showRemaining: "Hiển thị thời gian còn lại, {duration}.",
 			toggleElapsed: "Chuyển đổi giữa thời gian đã phát và thời gian còn lại.",
 			toggleDuration: "Chuyển đổi giữa thời lượng và thời gian còn lại.",
-			position: "{current} của {duration}"
+			position: "{current} của {duration}",
+			unknown: "Phương tiện không tải được, thời gian không xác định."
 		},
 		playback: { rate: "Tỉ lệ phát lại {rate}" },
 		volume: {
@@ -8166,7 +8312,8 @@ var init_zh_CN = __esmMin((() => {
 			showRemaining: "显示剩余时间, {duration}.",
 			toggleElapsed: "在已播放时间和剩余时间之间切换。",
 			toggleDuration: "在时长和剩余时间之间切换。",
-			position: "{current}，总时长 {duration}"
+			position: "{current}，总时长 {duration}",
+			unknown: "媒体未加载，时间未知。"
 		},
 		playback: { rate: "播放速度 {rate}" },
 		volume: {
@@ -8272,7 +8419,8 @@ var init_zh_TW = __esmMin((() => {
 			showRemaining: "顯示剩餘時間, {duration}.",
 			toggleElapsed: "在已播放時間和剩餘時間之間切換。",
 			toggleDuration: "在時長和剩餘時間之間切換。",
-			position: "{current}，總時長 {duration}"
+			position: "{current}，總時長 {duration}",
+			unknown: "媒體未載入，時間未知。"
 		},
 		playback: { rate: "播放速率 {rate}" },
 		volume: {
@@ -8635,7 +8783,7 @@ var timeFeature = definePlayerFeature({
 var UNMUTE_VOLUME = .25;
 var volumeFeature = definePlayerFeature({
 	name: "volume",
-	state: ({ target }) => ({
+	state: ({ target, set }) => ({
 		volume: 1,
 		muted: false,
 		volumeAvailability: "unavailable",
@@ -8646,6 +8794,10 @@ var volumeFeature = definePlayerFeature({
 			const clamped = Math.max(0, Math.min(1, volume));
 			if (clamped > 0 && media.muted) media.muted = false;
 			media.volume = clamped;
+			set({
+				volume: media.volume,
+				muted: media.muted
+			});
 			return media.volume;
 		},
 		toggleMuted() {
@@ -8733,7 +8885,7 @@ var selectBuffer = createSelector(bufferFeature);
 var selectControls = createSelector(controlsFeature);
 var selectError = createSelector(errorFeature);
 var selectFullscreen = createSelector(fullscreenFeature);
-var selectLive = createSelector(liveFeature);
+createSelector(liveFeature);
 var selectMetadata = createSelector(metadataFeature);
 var selectPiP = createSelector(pipFeature);
 var selectPlayback = createSelector(playbackFeature);
@@ -8748,17 +8900,17 @@ var selectVolume = createSelector(volumeFeature);
 //#endregion
 //#region node_modules/@videojs/core/dist/default/dom/media-actions.js
 var MEDIA_INPUT_ACTION_OVERRIDES = {
-	seekStep({ store, value }) {
-		if (isUndefined(value)) return;
+	seekStep({ store, value, key }) {
+		const step = getMediaInputActionValue("seekStep", key, value);
 		const time = selectTime(store.state);
 		if (!time) return;
-		time.seek(time.currentTime + value);
+		time.seek(time.currentTime + step);
 	},
-	volumeStep({ store, value }) {
-		if (isUndefined(value)) return;
+	volumeStep({ store, value, key }) {
+		const step = getMediaInputActionValue("volumeStep", key, value);
 		const vol = selectVolume(store.state);
 		if (!vol) return;
-		vol.setVolume(vol.volume + value);
+		vol.setVolume(vol.volume + step);
 	},
 	speedUp({ store }) {
 		const rate = selectPlaybackRate(store.state);
@@ -8897,12 +9049,18 @@ var HOTKEY_ACTIONS = {
 	speedDown: MEDIA_INPUT_ACTION_OVERRIDES.speedDown,
 	seekToPercent({ store, value, key }) {
 		const time = selectTime(store.state);
-		if (!time || time.duration <= 0) return;
+		if (!time) return;
+		const buffer = selectBuffer(store.state);
+		const duration = getTimeRangeEnd({
+			duration: time.duration,
+			seekable: buffer?.seekable ?? []
+		});
+		if (duration <= 0) return;
 		let percent;
 		if (!isUndefined(value)) percent = value;
 		else if (key >= "0" && key <= "9") percent = Number(key) * 10;
 		else return;
-		time.seek(percent / 100 * time.duration);
+		time.seek(percent / 100 * duration);
 	}
 };
 function resolveHotkeyAction(name) {
@@ -9043,6 +9201,7 @@ var HotkeyCoordinator = class {
 		}
 	}
 	#handleEvent = (event) => {
+		if (isInteractionLocked(this.#target)) return;
 		if (event.key === "Unidentified") return;
 		if (isInteractiveActivation(event)) return;
 		if (event.defaultPrevented) return;
@@ -9141,7 +9300,12 @@ function getHotkeyCoordinator(target) {
 	return coordinator;
 }
 function createHotkey(target, options) {
-	return getHotkeyCoordinator(target).add(options);
+	const coordinator = getHotkeyCoordinator(target);
+	const key = parseHotkeyPattern(options.keys)[0]?.originalKey;
+	return coordinator.add({
+		...options,
+		value: getMediaInputActionValue(options.action ?? "", key, options.value)
+	});
 }
 //#endregion
 //#region node_modules/@videojs/core/dist/default/dom/hotkey/hotkey-events.js
@@ -9177,7 +9341,7 @@ function createButton(options) {
 				event.preventDefault();
 				return;
 			}
-			onActivate(event);
+			onActivate(event, (event.detail ?? 0) > 0 ? "pointer" : "virtual");
 		},
 		onPointerDown(event) {
 			if (isDisabled()) event.preventDefault();
@@ -9193,18 +9357,18 @@ function createButton(options) {
 			}
 			if (event.key === "Enter") {
 				event.preventDefault();
-				onActivate(event);
+				onActivate(event, "keyboard");
 			} else if (event.key === " ") event.preventDefault();
 		},
 		onKeyUp(event) {
 			if (event.target !== event.currentTarget) return;
 			if (isDisabled()) return;
-			if (event.key === " ") onActivate(event);
+			if (event.key === " ") onActivate(event, "keyboard");
 		}
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/container-attrs.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/container.js
 var DEFAULT_CONTAINER_ROLE = "group";
 function applyContainerAttrs(element) {
 	if (!element.hasAttribute("role")) element.setAttribute("role", DEFAULT_CONTAINER_ROLE);
@@ -9279,12 +9443,17 @@ function createDialog(options) {
 	let popupElement = null;
 	let triggerElement = null;
 	let previousFocus = null;
+	let requestedInteractionRoot = null;
+	let activeInteractionRoot = null;
+	let releaseInteractionLock = null;
 	let focusFrame = 0;
 	const isolatedElements = new Map();
+	const modality = createState({ documentModal: true });
 	const layer = createDismissLayer({
 		transition: options.transition,
 		closeOnEscape: options.closeOnEscape,
 		onEscapeDismiss(event) {
+			if (!shouldHandleScopedEvent(event)) return;
 			event.preventDefault();
 			event.stopPropagation();
 			applyClose();
@@ -9302,6 +9471,7 @@ function createDialog(options) {
 		previousFocus = getDeepActiveElement();
 		const opening = layer.open(() => popupElement);
 		if (!opening) return;
+		resolveInteractionRoot();
 		isolateBackground();
 		options.onOpenChange(true);
 		scheduleInitialFocus();
@@ -9318,9 +9488,11 @@ function createDialog(options) {
 		options.onOpenChange(false);
 		closing.then(() => {
 			if (layer.signal.aborted || state.current.active) return;
+			const active = getDeepActiveElement();
+			const focusLeftScope = activeInteractionRoot && active instanceof Element && !containsComposed(activeInteractionRoot, active);
 			restoreBackground();
 			const restoreTarget = triggerElement?.isConnected ? triggerElement : previousFocus;
-			if (restoreTarget?.isConnected) restoreTarget.focus();
+			if (!focusLeftScope && restoreTarget?.isConnected) restoreTarget.focus();
 			previousFocus = null;
 			options.onOpenChangeComplete?.(false);
 		});
@@ -9334,7 +9506,7 @@ function createDialog(options) {
 		});
 	}
 	function handleDocumentKeydown(event) {
-		if (event.key !== "Tab" || !state.current.active || !popupElement) return;
+		if (event.key !== "Tab" || !state.current.active || !popupElement || !modality.current.documentModal) return;
 		const tabbable = getTabbableElements(popupElement);
 		if (tabbable.length === 0) {
 			event.preventDefault();
@@ -9355,6 +9527,7 @@ function createDialog(options) {
 	function handleDocumentFocusin(event) {
 		if (!state.current.active || !popupElement) return;
 		if (event.target instanceof Element && containsComposed(popupElement, event.target)) return;
+		if (activeInteractionRoot && event.target instanceof Element && !containsComposed(activeInteractionRoot, event.target)) return;
 		(getTabbableElements(popupElement)[0] ?? popupElement).focus();
 	}
 	function setTriggerElement(el) {
@@ -9363,9 +9536,17 @@ function createDialog(options) {
 	function setPopupElement(el) {
 		if (popupElement !== el) restoreBackground();
 		popupElement = el;
+		resolveInteractionRoot();
 		if (el && state.current.active) isolateBackground();
 		const active = getDeepActiveElement();
 		if (el && state.current.active && (!active || !containsComposed(el, active))) scheduleInitialFocus();
+	}
+	function setInteractionRoot(el) {
+		if (requestedInteractionRoot === el) return;
+		restoreBackground();
+		requestedInteractionRoot = el;
+		resolveInteractionRoot();
+		if (popupElement && state.current.active) isolateBackground();
 	}
 	layer.signal.addEventListener("abort", () => {
 		cancelAnimationFrame(focusFrame);
@@ -9374,9 +9555,12 @@ function createDialog(options) {
 		popupElement = null;
 		triggerElement = null;
 		previousFocus = null;
+		requestedInteractionRoot = null;
+		activeInteractionRoot = null;
 	});
 	return {
 		input: state,
+		modality,
 		triggerProps: { onClick() {
 			applyOpen();
 		} },
@@ -9384,12 +9568,14 @@ function createDialog(options) {
 		close: applyClose,
 		setTriggerElement,
 		setPopupElement,
+		setInteractionRoot,
 		destroy: layer.destroy
 	};
 	function isolateBackground() {
-		if (!popupElement?.isConnected || isolatedElements.size > 0) return;
+		if (!popupElement?.isConnected || isolatedElements.size > 0 || releaseInteractionLock) return;
+		resolveInteractionRoot();
 		walkAncestors(popupElement, (current) => {
-			if (current === document.body) return true;
+			if (current === activeInteractionRoot || current === popupElement?.ownerDocument.body) return true;
 			if (current.assignedSlot) {
 				for (const sibling of current.assignedSlot.assignedElements({ flatten: true })) if (sibling !== current && sibling instanceof HTMLElement) makeInert(sibling);
 				return;
@@ -9403,6 +9589,7 @@ function createDialog(options) {
 			if (!(root instanceof ShadowRoot)) return void 0;
 			for (const sibling of root.children) if (sibling !== current && sibling instanceof HTMLElement) makeInert(sibling);
 		}, { composed: true });
+		if (activeInteractionRoot) releaseInteractionLock = lockInteractions(activeInteractionRoot);
 	}
 	function makeInert(element) {
 		isolatedElements.set(element, element.hasAttribute("inert"));
@@ -9411,6 +9598,17 @@ function createDialog(options) {
 	function restoreBackground() {
 		for (const [element, wasInert] of isolatedElements) if (!wasInert) element.removeAttribute("inert");
 		isolatedElements.clear();
+		releaseInteractionLock?.();
+		releaseInteractionLock = null;
+	}
+	function resolveInteractionRoot() {
+		activeInteractionRoot = requestedInteractionRoot && popupElement && containsComposed(requestedInteractionRoot, popupElement) ? requestedInteractionRoot : null;
+		modality.patch({ documentModal: !activeInteractionRoot });
+	}
+	function shouldHandleScopedEvent(event) {
+		if (!activeInteractionRoot) return true;
+		const target = event.target instanceof Element ? event.target : getDeepActiveElement();
+		return target instanceof Element && containsComposed(activeInteractionRoot, target);
 	}
 }
 //#endregion
@@ -9426,7 +9624,7 @@ function getTransitionFlags(status) {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/indicator/indicator-lifecycle.js
+//#region node_modules/@videojs/core/dist/default/core/ui/indicator/lifecycle.js
 var IndicatorCloseController = class {
 	#timer = null;
 	#close;
@@ -9487,7 +9685,8 @@ function toInputActionEvent(event) {
 		action: event.action,
 		value: event.value,
 		source: event.source,
-		key: "key" in event.event ? event.event.key : void 0
+		key: "key" in event.event ? event.event.key : void 0,
+		repeat: "repeat" in event.event ? event.event.repeat : void 0
 	};
 }
 function getMediaSnapshot(store) {
@@ -9655,6 +9854,7 @@ function createPopover(options) {
 	function commitOpen() {
 		const opening = layer.open(() => popupEl);
 		if (!opening) return;
+		tryShowPopover(popupEl);
 		options.group?.()?.open(groupMember);
 		opening.then(() => {
 			if (layer.signal.aborted || !state.current.active || state.current.status !== "idle") return;
@@ -9819,7 +10019,7 @@ function createPopover(options) {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/menu/item-data.js
+//#region node_modules/@videojs/core/dist/default/core/ui/menu/item.js
 var MenuItemDataAttrs = {
 	item: "data-item",
 	highlighted: "data-highlighted"
@@ -9844,7 +10044,7 @@ var PopoverCSSVars = {
 	availableHeight: "--media-popover-available-height"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/menu/create-menu.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/menu/menu.js
 function isMenuNavigationKey(event) {
 	const { key } = event;
 	return key === "ArrowDown" || key === "ArrowUp" || key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End" || key === "Enter" || key === " " || key === "Escape" || key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey;
@@ -10159,7 +10359,7 @@ var MenuContentDataAttrs = {
 	...MenuContentDataAttrs
 });
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/menu/menu-popup.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/menu/popup.js
 function createMenuPopup() {
 	const contents = new Set();
 	let element = null;
@@ -10198,6 +10398,12 @@ function createMenuPopup() {
 			const width = readCSSLength(ancestor, MenuCSSVars.availableWidth);
 			return width !== null && width > 0 ? width : void 0;
 		}) ?? null;
+	}
+	function getVerticalScrollbarWidth(content) {
+		if (content.scrollHeight <= content.clientHeight) return 0;
+		const style = getComputedStyle(content);
+		const inlineBorder = (Number.parseFloat(style.borderInlineStartWidth) || 0) + (Number.parseFloat(style.borderInlineEndWidth) || 0);
+		return Math.max(0, content.offsetWidth - content.clientWidth - inlineBorder);
 	}
 	function measureContent(content, availableWidth) {
 		const children = getElementChildren(content, (child) => child instanceof HTMLElement && !child.hidden);
@@ -10247,8 +10453,12 @@ function createMenuPopup() {
 		const availableWidth = getAvailableWidth(element);
 		const contentAvailableWidth = availableWidth === null ? null : Math.max(0, availableWidth - inlinePadding);
 		const size = measureContent(current.element, contentAvailableWidth);
-		element.style.setProperty(MenuCSSVars.width, `${Math.ceil(size.width + inlinePadding)}px`);
-		element.style.setProperty(MenuCSSVars.height, `${Math.ceil(size.height + blockPadding)}px`);
+		const width = Math.ceil(size.width + inlinePadding);
+		const height = Math.ceil(size.height + blockPadding);
+		element.style.setProperty(MenuCSSVars.width, `${width}px`);
+		element.style.setProperty(MenuCSSVars.height, `${height}px`);
+		const scrollbarWidth = getVerticalScrollbarWidth(current.element);
+		if (scrollbarWidth > 0) element.style.setProperty(MenuCSSVars.width, `${width + scrollbarWidth}px`);
 	}
 	function setElement(next) {
 		element = next;
@@ -10308,7 +10518,7 @@ function createMenuPopup() {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/popover/popup-group.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/popover/group.js
 function createPopupGroup() {
 	let current = null;
 	const listeners = new Set();
@@ -10361,7 +10571,7 @@ function roundToStep(value, step, min) {
 	return dot === -1 ? nearest : Number(nearest.toFixed(`${step}`.length - dot - 1));
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/popover/popover-positioning.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/popover/positioning.js
 var ZERO_OFFSETS = {
 	sideOffset: 0,
 	alignOffset: 0,
@@ -10532,7 +10742,7 @@ function getPopupPositionRect(el, side) {
 	return createDOMRect(rect.left, rect.top, size.width, size.height);
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/popover/popup-positioner.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/popover/positioner.js
 var POPUP_STYLE_PROPS = [
 	"position",
 	"inset",
@@ -10724,7 +10934,7 @@ function getPercentFromPointerEvent(event, rect, orientation) {
 	return clamp(ratio * 100, 0, 100);
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/slider.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/slider/slider.js
 var DRAG_THRESHOLD = 3;
 function createSlider(options) {
 	const input = createState({
@@ -10736,7 +10946,7 @@ function createSlider(options) {
 	});
 	const abort = new AbortController();
 	const changeThrottleMs = options.changeThrottle ?? 0;
-	let isPointerDown = false, cachedRect = null, capturedPointerId = null, pointerDownX = 0, pointerDownY = 0, lastDragPercent = 0, committedOnRelease = false, pointingOnRelease = false;
+	let isPointerDown = false, cachedRect = null, capturedPointerId = null, pointerDownX = 0, pointerDownY = 0, lastDragPercent = 0, lastKeyPercent = null, committedOnRelease = false, pointingOnRelease = false;
 	const throttledChange = changeThrottleMs > 0 ? throttle((percent) => options.onValueChange?.(percent), changeThrottleMs, { leading: true }) : null;
 	function fireChange(percent, duringDrag) {
 		if (duringDrag && throttledChange) throttledChange(percent);
@@ -10761,6 +10971,7 @@ function createSlider(options) {
 			pointing
 		});
 		if (wasDragging) options.onDragEnd?.();
+		options.onPressEnd?.();
 		committedOnRelease = false;
 		pointingOnRelease = false;
 		cleanup();
@@ -10787,11 +10998,13 @@ function createSlider(options) {
 			pointerDownX = event.clientX;
 			pointerDownY = event.clientY;
 			lastDragPercent = percent;
+			lastKeyPercent = percent;
 			input.patch({
 				pointing: true,
 				pointerPercent: percent,
 				dragPercent: percent
 			});
+			options.onPressStart?.();
 			options.onValueChange?.(percent);
 			options.getThumbElement?.()?.focus({
 				preventScroll: true,
@@ -10811,6 +11024,7 @@ function createSlider(options) {
 					if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) < DRAG_THRESHOLD) return;
 				}
 				lastDragPercent = percent;
+				lastKeyPercent = percent;
 				input.patch({
 					dragging: true,
 					dragPercent: percent,
@@ -10847,14 +11061,14 @@ function createSlider(options) {
 		}
 	};
 	const thumbProps = {
-		onKeyDown(event) {
+		onKeyDownCapture(event) {
 			if (options.isDisabled()) {
 				if (event.key !== "Tab") event.preventDefault();
 				return;
 			}
 			const stepPercent = options.getStepPercent();
 			const largeStepPercent = options.getLargeStepPercent();
-			const rounded = roundToStep(options.getPercent(), stepPercent, 0);
+			const rounded = roundToStep(event.repeat && !isNull(lastKeyPercent) ? lastKeyPercent : options.getPercent(), stepPercent, 0);
 			const step = event.shiftKey ? largeStepPercent : stepPercent;
 			let newPercent = null;
 			switch (event.key) {
@@ -10884,6 +11098,7 @@ function createSlider(options) {
 			if (newPercent !== null) {
 				event.preventDefault();
 				newPercent = clamp(newPercent, 0, 100);
+				lastKeyPercent = newPercent;
 				input.patch({
 					pointerPercent: newPercent,
 					dragPercent: newPercent,
@@ -10942,7 +11157,7 @@ var SliderCSSVars = {
 	buffer: "--media-slider-buffer"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/slider-css-vars.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/slider/css-vars.js
 function getSliderCSSVars(state) {
 	return {
 		[SliderCSSVars.fill]: `${state.fillPercent.toFixed(3)}%`,
@@ -10965,7 +11180,7 @@ function getSliderPreviewStyle(width, overflow) {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/dom/ui/slider-focus.js
+//#region node_modules/@videojs/core/dist/default/dom/ui/slider/focus.js
 function isSliderFocused(root = document) {
 	const active = getDeepActiveElement(isDocument(root) ? root : root.ownerDocument);
 	if (active?.getAttribute("role") !== "slider") return false;
@@ -11059,9 +11274,8 @@ var ThumbnailCore = class {
 		const { minWidth, maxWidth, minHeight, maxHeight } = constraints;
 		const maxRatio = Math.min(maxWidth / tileWidth, maxHeight / tileHeight);
 		const minRatio = Math.max(minWidth / tileWidth, minHeight / tileHeight);
-		if (Number.isFinite(maxRatio) && maxRatio < 1) return maxRatio;
-		if (Number.isFinite(minRatio) && minRatio > 1) return minRatio;
-		return 1;
+		const scale = Number.isFinite(maxRatio) ? maxRatio : 1;
+		return Number.isFinite(minRatio) && minRatio > scale ? minRatio : scale;
 	}
 	resize(thumbnail, imgNaturalWidth, imgNaturalHeight, constraints) {
 		const tileWidth = thumbnail.width ?? imgNaturalWidth;
@@ -11080,6 +11294,11 @@ var ThumbnailCore = class {
 			offsetX: Math.ceil(coordX * scale) + inset,
 			offsetY: Math.ceil(coordY * scale) + inset
 		};
+	}
+	resolveCrossOrigin(explicit, inherited) {
+		if (isNull(explicit)) return void 0;
+		if (!isUndefined(explicit)) return explicit;
+		return inherited ?? void 0;
 	}
 	getState(loading, error, thumbnail) {
 		return {
@@ -11101,41 +11320,49 @@ var ThumbnailCore = class {
 function createThumbnail(options) {
 	const { getContainer, getImg, onStateChange } = options;
 	const core = new ThumbnailCore();
-	const abort = new AbortController();
-	const signal = abort.signal;
 	let loading = false;
 	let error = false;
 	let naturalWidth = 0;
 	let naturalHeight = 0;
 	let lastSrc = "";
-	let imgBound = false;
+	let boundImg = null;
+	let checkedImg = null;
+	let stopListeningToImg = null;
 	let stopObservingResize = null;
+	const failedSrcs = new Set();
 	function onImgLoad() {
 		const img = getImg();
 		if (img) {
 			naturalWidth = img.naturalWidth;
 			naturalHeight = img.naturalHeight;
 		}
+		failedSrcs.delete(lastSrc);
 		loading = false;
 		error = false;
 		onStateChange();
 	}
-	function onImgError() {
+	function markFailed() {
+		failedSrcs.add(lastSrc);
 		loading = false;
 		error = true;
+	}
+	function onImgError() {
+		markFailed();
 		onStateChange();
 	}
 	function bindImg(img) {
-		listen(img, "load", onImgLoad, { signal });
-		listen(img, "error", onImgError, { signal });
+		stopListeningToImg = new AbortController();
+		listen(img, "load", onImgLoad, { signal: stopListeningToImg.signal });
+		listen(img, "error", onImgError, { signal: stopListeningToImg.signal });
 	}
 	function ensureBindings() {
-		if (!imgBound) {
-			const img = getImg();
-			if (img) {
-				bindImg(img);
-				imgBound = true;
-			}
+		const img = getImg();
+		if (img !== boundImg) {
+			stopListeningToImg?.abort();
+			stopListeningToImg = null;
+			boundImg = img;
+			checkedImg = null;
+			if (img) bindImg(img);
 		}
 		if (!stopObservingResize) {
 			const container = getContainer();
@@ -11148,8 +11375,9 @@ function createThumbnail(options) {
 		if (src === lastSrc) return;
 		lastSrc = src;
 		if (src) {
-			loading = true;
-			error = false;
+			const failed = failedSrcs.has(src);
+			loading = !failed;
+			error = failed;
 		} else {
 			loading = false;
 			error = false;
@@ -11160,21 +11388,35 @@ function createThumbnail(options) {
 	function connect() {
 		ensureBindings();
 		const img = getImg();
-		if (img?.complete && lastSrc) {
-			if (img.naturalWidth > 0) {
-				naturalWidth = img.naturalWidth;
-				naturalHeight = img.naturalHeight;
-				loading = false;
-				error = false;
-			} else {
-				loading = false;
-				error = true;
-			}
-			onStateChange();
-		}
+		if (!img || img === checkedImg) return;
+		checkedImg = img;
+		if (!img.complete || !lastSrc) return;
+		const previous = {
+			loading,
+			error,
+			naturalWidth,
+			naturalHeight
+		};
+		if (img.naturalWidth > 0) {
+			naturalWidth = img.naturalWidth;
+			naturalHeight = img.naturalHeight;
+			loading = false;
+			error = false;
+		} else markFailed();
+		if (previous.loading !== loading || previous.error !== error || previous.naturalWidth !== naturalWidth || previous.naturalHeight !== naturalHeight) onStateChange();
+	}
+	function disconnectImg(img) {
+		if (img !== boundImg) return;
+		stopListeningToImg?.abort();
+		stopListeningToImg = null;
+		boundImg = null;
+		checkedImg = null;
 	}
 	function destroy() {
-		abort.abort();
+		stopListeningToImg?.abort();
+		stopListeningToImg = null;
+		boundImg = null;
+		checkedImg = null;
 		stopObservingResize?.();
 		stopObservingResize = null;
 	}
@@ -11203,6 +11445,7 @@ function createThumbnail(options) {
 		},
 		updateSrc,
 		connect,
+		disconnectImg,
 		destroy
 	};
 }
@@ -11458,8 +11701,13 @@ function createWheelStep(options) {
 //#region node_modules/@videojs/core/dist/default/dom/utils/element-props.js
 function applyElementProps(element, props, options) {
 	const signal = options?.signal;
-	for (const [key, value] of Object.entries(props)) if (isFunction(value) && key.startsWith("on")) listen(element, key.slice(2).toLowerCase(), value, signal ? { signal } : void 0);
-	else if (isUndefined(value) || value === false) element.removeAttribute(key);
+	for (const [key, value] of Object.entries(props)) if (isFunction(value) && key.startsWith("on")) {
+		const capture = key.endsWith("Capture") && !key.endsWith("PointerCapture");
+		listen(element, key.slice(2, capture ? -7 : void 0).toLowerCase(), value, signal ? {
+			capture,
+			signal
+		} : { capture });
+	} else if (isUndefined(value) || value === false) element.removeAttribute(key);
 	else if (value === true) element.setAttribute(key, "");
 	else element.setAttribute(key, String(value));
 }
@@ -11478,7 +11726,7 @@ function toDataAttrName(key) {
 	return `data-${key.toLowerCase()}`;
 }
 //#endregion
-//#region node_modules/@videojs/html/dist/default/player/player-element.js
+//#region node_modules/@videojs/html/dist/default/player/element.js
 function resolveInputs(config) {
 	return Object.entries(config).map(([key, entry]) => {
 		const attribute = entry.html?.attribute ?? kebabCase(key);
@@ -11686,6 +11934,463 @@ var VideoPlayerElement = class extends PlayerElement {
 //#endregion
 //#region node_modules/@videojs/html/dist/default/define/video/player.js
 safeDefine(VideoPlayerElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/global.js
+var global_default = "video-player, live-video-player, media-i18n, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\nmedia-container video, media-container [slot=\"poster\"] {\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\nmedia-container video::-webkit-media-text-track-container {\n  z-index: 1;\n  scale: .98;\n  translate: 0 var(--media-caption-track-y, 0);\n  transition: translate var(--media-caption-track-duration, 0) ease-out;\n  transition-delay: var(--media-caption-track-delay, 0);\n  font-family: inherit;\n}\n";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/shared.js
+var shared_default = "media-tooltip-group, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\n:host {\n  width: 100%;\n  display: grid;\n}\n\nmedia-container {\n  min-width: 0;\n  min-height: 0;\n}\n\n.media-popover--volume:has(media-volume-slider[data-hidden]) {\n  display: none;\n}\n";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/presets/skin.js
+var STYLES_ID = "__media-styles";
+var sharedSheet = createShadowStyle(shared_default);
+var SkinElement = class extends ReactiveElement {
+	static {
+		this.shadowRootOptions = { mode: "open" };
+	}
+	constructor() {
+		super();
+		ensureGlobalStyle(STYLES_ID, global_default);
+		if (!this.shadowRoot) {
+			const ctor = this.constructor;
+			this.attachShadow(ctor.shadowRootOptions);
+			if (ctor.template) renderTemplate(this.shadowRoot, ctor.template);
+			const sheets = [sharedSheet];
+			if (ctor.styles) sheets.push(ctor.styles);
+			applyShadowStyles(this.shadowRoot, sheets);
+		}
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/internal/skins/default-video/template.js
+var template = createTemplate(`<media-container class="media-skin media-container video-skin" data-theme="default" data-preset="video">
+<slot>
+</slot>
+<media-poster class="media-poster">
+<slot name="poster">
+<img alt="" decoding="async" class="media-poster-image">
+</img>
+</slot>
+</media-poster>
+<media-buffering-indicator class="media-buffering-indicator">
+<media-icon name="spinner" class="media-buffering-indicator-spinner-icon">
+</media-icon>
+</media-buffering-indicator>
+<media-error-dialog class="media-dialog-root">
+<media-dialog-backdrop class="media-dialog-backdrop">
+</media-dialog-backdrop>
+<media-dialog-popup class="media-dialog-popup">
+<div class="media-dialog-content">
+<media-dialog-title class="media-dialog-title">
+</media-dialog-title>
+<media-dialog-description class="media-dialog-description">
+</media-dialog-description>
+</div>
+<div class="media-dialog-actions">
+<media-dialog-close class="media-button media-dialog-close">
+</media-dialog-close>
+</div>
+</media-dialog-popup>
+</media-error-dialog>
+<media-controls>
+<media-controls-backdrop class="video-controls-backdrop">
+</media-controls-backdrop>
+<media-controls-content class="video-controls video-controls-content">
+<media-tooltip-group>
+<media-controls-group class="video-controls-primary">
+<media-play-button class="media-button media-play-button" id="vjs-9rf9EhOU-0-trigger">
+<media-icon name="restart" class="media-button-icon media-play-button-restart-icon">
+</media-icon>
+<media-icon name="play" class="media-button-icon media-play-button-play-icon">
+</media-icon>
+<media-icon name="pause" class="media-button-icon media-play-button-pause-icon">
+</media-icon>
+</media-play-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<media-mute-button commandfor="vjs-1RHrqfJd-0-popup" class="media-button media-mute-button video-controls-volume-button" id="vjs-9rf9EhOU-0-2-trigger">
+<media-icon name="volume-off" class="media-button-icon media-mute-button-off-icon">
+</media-icon>
+<media-icon name="volume-low" class="media-button-icon media-mute-button-low-icon">
+</media-icon>
+<media-icon name="volume-high" class="media-button-icon media-mute-button-high-icon">
+</media-icon>
+</media-mute-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-2-trigger" delay="0" disabled sticky side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<media-volume-popover open-on-hover delay="200" close-delay="100" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-volume-popover" id="vjs-1RHrqfJd-0-popup">
+<media-volume-slider class="media-slider media-volume-slider" thumb-alignment="edge" orientation="vertical">
+<media-slider-track class="media-slider-track">
+<media-slider-fill class="media-slider-fill">
+</media-slider-fill>
+</media-slider-track>
+<media-slider-thumb class="media-slider-thumb media-volume-slider-thumb">
+</media-slider-thumb>
+</media-volume-slider>
+</media-volume-popover>
+<media-controls-group class="video-time-slider-group">
+<media-time class="media-time-value video-time-value" type="current">
+</media-time>
+<media-time-slider class="media-slider media-time-slider">
+<media-time-slider-chapters class="media-time-slider-chapters">
+<template>
+<div class="media-time-slider-chapter">
+<media-slider-track class="media-slider-track media-time-slider-chapter-track">
+<media-slider-buffer class="media-slider-buffer">
+</media-slider-buffer>
+<media-slider-fill class="media-slider-fill">
+</media-slider-fill>
+</media-slider-track>
+</div>
+</template>
+</media-time-slider-chapters>
+<media-slider-thumb class="media-slider-thumb media-time-slider-thumb">
+</media-slider-thumb>
+<media-slider-preview class="media-slider-preview" overflow="visible">
+<media-slider-thumbnail class="media-slider-preview-content media-popup-surface media-slider-thumbnail">
+<img alt="" aria-hidden="true" decoding="async" class="media-slider-thumbnail-image">
+</img>
+<media-icon name="spinner" class="media-slider-thumbnail-spinner-icon">
+</media-icon>
+</media-slider-thumbnail>
+<div class="media-slider-preview-content media-time-slider-preview-content">
+<media-time-slider-chapter-title class="media-time-slider-chapter-title">
+</media-time-slider-chapter-title>
+<media-slider-value class="media-time-slider-value" type="pointer">
+</media-slider-value>
+</div>
+</media-slider-preview>
+</media-time-slider>
+<media-time class="media-time-toggle video-time-value" type="remaining" toggle>
+</media-time>
+</media-controls-group>
+<media-captions-button class="media-button media-captions-button video-controls-captions-button" id="vjs-9rf9EhOU-0-3-trigger">
+<media-icon name="captions-off" class="media-button-icon media-captions-button-off-icon">
+</media-icon>
+<media-icon name="captions-on" class="media-button-icon media-captions-button-on-icon">
+</media-icon>
+</media-captions-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-3-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<button commandfor="vjs-xwpgvLtj-0-popup" class="media-button media-settings-menu-trigger video-controls-settings-button" id="vjs-9rf9EhOU-0-4-trigger">
+<media-icon name="gear" class="media-button-icon media-settings-menu-trigger-icon">
+</media-icon>
+<media-text class="media-settings-menu-trigger-label" token="menu.settings">Settings</media-text>
+</button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-4-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-text token="menu.settings">Settings</media-text>
+</media-tooltip>
+<media-menu side="top" align="center" class="media-popup media-popup-surface media-menu-popup media-menu-resizable-popup" id="vjs-xwpgvLtj-0-popup">
+<media-menu-content class="media-menu-content">
+<media-menu-item commandfor="vjs-erBQD494-0-content" class="media-menu-trigger-item">
+<media-icon name="switches" class="media-menu-trigger-item-icon">
+</media-icon>
+<media-text token="menu.quality">Quality</media-text>
+<span class="media-menu-hint">
+<span data-part="value" class="media-menu-hint-label">
+</span>
+<media-icon name="chevron" class="media-menu-forward-chevron">
+</media-icon>
+</span>
+</media-menu-item>
+<media-menu-content class="media-menu-content" id="vjs-erBQD494-0-content">
+<media-menu-item class="media-menu-back-item">
+<media-icon name="chevron" class="media-menu-back-chevron">
+</media-icon>
+<media-text token="menu.quality">Quality</media-text>
+</media-menu-item>
+<media-menu-separator class="media-menu-separator">
+</media-menu-separator>
+<media-quality-radio-group class="media-menu-radio-group">
+<template>
+<media-menu-radio-item class="media-menu-radio-item">
+<span>
+<span data-part="label">
+</span>
+<sup data-part="tier" class="media-menu-tier">
+</sup>
+</span>
+<span data-part="badge" class="media-menu-badge">
+</span>
+<media-menu-item-indicator force-mount class="media-menu-item-indicator">
+<media-icon name="check" class="media-menu-radio-item-icon">
+</media-icon>
+</media-menu-item-indicator>
+</media-menu-radio-item>
+</template>
+</media-quality-radio-group>
+</media-menu-content>
+<media-menu-item commandfor="vjs-WMoek8nz-0-content" class="media-menu-trigger-item">
+<media-icon name="speech" class="media-menu-trigger-item-icon">
+</media-icon>
+<media-text token="menu.audio">Audio</media-text>
+<span class="media-menu-hint">
+<span data-part="value" class="media-menu-hint-label">
+</span>
+<media-icon name="chevron" class="media-menu-forward-chevron">
+</media-icon>
+</span>
+</media-menu-item>
+<media-menu-content class="media-menu-content" id="vjs-WMoek8nz-0-content">
+<media-menu-item class="media-menu-back-item">
+<media-icon name="chevron" class="media-menu-back-chevron">
+</media-icon>
+<media-text token="menu.audio">Audio</media-text>
+</media-menu-item>
+<media-menu-separator class="media-menu-separator">
+</media-menu-separator>
+<media-audio-track-radio-group class="media-menu-radio-group">
+<template>
+<media-menu-radio-item class="media-menu-radio-item">
+<span data-part="label">
+</span>
+<media-menu-item-indicator force-mount class="media-menu-item-indicator">
+<media-icon name="check" class="media-menu-radio-item-icon">
+</media-icon>
+</media-menu-item-indicator>
+</media-menu-radio-item>
+</template>
+</media-audio-track-radio-group>
+</media-menu-content>
+<media-menu-item commandfor="vjs-1ge1uIVf-0-content" class="media-menu-trigger-item">
+<media-icon name="speed" class="media-menu-trigger-item-icon">
+</media-icon>
+<media-text token="menu.speed">Speed</media-text>
+<span class="media-menu-hint">
+<span data-part="value" class="media-menu-hint-label">
+</span>
+<media-icon name="chevron" class="media-menu-forward-chevron">
+</media-icon>
+</span>
+</media-menu-item>
+<media-menu-content class="media-menu-content" id="vjs-1ge1uIVf-0-content">
+<media-menu-item class="media-menu-back-item">
+<media-icon name="chevron" class="media-menu-back-chevron">
+</media-icon>
+<media-text token="menu.speed">Speed</media-text>
+</media-menu-item>
+<media-menu-separator class="media-menu-separator">
+</media-menu-separator>
+<media-playback-rate-radio-group class="media-menu-radio-group">
+<template>
+<media-menu-radio-item class="media-menu-radio-item">
+<span data-part="label">
+</span>
+<media-menu-item-indicator force-mount class="media-menu-item-indicator">
+<media-icon name="check" class="media-menu-radio-item-icon">
+</media-icon>
+</media-menu-item-indicator>
+</media-menu-radio-item>
+</template>
+</media-playback-rate-radio-group>
+</media-menu-content>
+<media-menu-item commandfor="vjs-O_DOA8p8-0-content" class="media-menu-trigger-item">
+<media-icon name="captions-off" class="media-menu-trigger-item-icon">
+</media-icon>
+<media-text token="menu.captions">Captions</media-text>
+<span class="media-menu-hint">
+<span data-part="value" class="media-menu-hint-label">
+</span>
+<media-icon name="chevron" class="media-menu-forward-chevron">
+</media-icon>
+</span>
+</media-menu-item>
+<media-menu-content class="media-menu-content" id="vjs-O_DOA8p8-0-content">
+<media-menu-item class="media-menu-back-item">
+<media-icon name="chevron" class="media-menu-back-chevron">
+</media-icon>
+<media-text token="menu.captions">Captions</media-text>
+</media-menu-item>
+<media-menu-separator class="media-menu-separator">
+</media-menu-separator>
+<media-captions-radio-group class="media-menu-radio-group">
+<template>
+<media-menu-radio-item class="media-menu-radio-item">
+<span data-part="label">
+</span>
+<media-menu-item-indicator force-mount class="media-menu-item-indicator">
+<media-icon name="check" class="media-menu-radio-item-icon">
+</media-icon>
+</media-menu-item-indicator>
+</media-menu-radio-item>
+</template>
+</media-captions-radio-group>
+</media-menu-content>
+</media-menu-content>
+</media-menu>
+</media-controls-group>
+<media-controls-group class="video-controls-secondary">
+<media-cast-button class="media-button media-cast-button" id="vjs-9rf9EhOU-0-5-trigger">
+<media-icon name="cast-enter" class="media-button-icon media-cast-button-enter-icon">
+</media-icon>
+<media-icon name="cast-exit" class="media-button-icon media-cast-button-exit-icon">
+</media-icon>
+</media-cast-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-5-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<media-airplay-button class="media-button media-airplay-button" id="vjs-9rf9EhOU-0-6-trigger">
+<media-icon name="airplay-enter" class="media-button-icon media-airplay-button-enter-icon">
+</media-icon>
+<media-icon name="airplay-exit" class="media-button-icon media-airplay-button-exit-icon">
+</media-icon>
+</media-airplay-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-6-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<media-pip-button class="media-button media-pip-button" id="vjs-9rf9EhOU-0-7-trigger">
+<media-icon name="pip-enter" class="media-button-icon media-pip-button-enter-icon">
+</media-icon>
+<media-icon name="pip-exit" class="media-button-icon media-pip-button-exit-icon">
+</media-icon>
+</media-pip-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-7-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+<media-fullscreen-button class="media-button media-fullscreen-button" id="vjs-9rf9EhOU-0-8-trigger">
+<media-icon name="fullscreen-enter" class="media-button-icon media-fullscreen-button-enter-icon">
+</media-icon>
+<media-icon name="fullscreen-exit" class="media-button-icon media-fullscreen-button-exit-icon">
+</media-icon>
+</media-fullscreen-button>
+<media-tooltip trigger="vjs-9rf9EhOU-0-8-trigger" side="top" class="media-popup media-popup-safe-area media-popup-transition media-popup-surface media-tooltip">
+<media-tooltip-label>
+</media-tooltip-label>
+<media-tooltip-shortcut class="media-tooltip-shortcut">
+</media-tooltip-shortcut>
+</media-tooltip>
+</media-controls-group>
+</media-tooltip-group>
+</media-controls-content>
+</media-controls>
+<media-hotkey keys="Space" action="togglePaused">
+</media-hotkey>
+<media-hotkey keys="k" action="togglePaused">
+</media-hotkey>
+<media-hotkey keys="m" action="toggleMuted">
+</media-hotkey>
+<media-hotkey keys="ArrowRight" action="seekStep">
+</media-hotkey>
+<media-hotkey keys="ArrowLeft" action="seekStep">
+</media-hotkey>
+<media-hotkey keys="l" action="seekStep">
+</media-hotkey>
+<media-hotkey keys="j" action="seekStep">
+</media-hotkey>
+<media-hotkey keys="ArrowUp" action="volumeStep">
+</media-hotkey>
+<media-hotkey keys="ArrowDown" action="volumeStep">
+</media-hotkey>
+<media-hotkey keys="0-9" action="seekToPercent">
+</media-hotkey>
+<media-hotkey keys="Home" action="seekToPercent" value="0">
+</media-hotkey>
+<media-hotkey keys="End" action="seekToPercent" value="100">
+</media-hotkey>
+<media-hotkey keys="&gt;" action="speedUp">
+</media-hotkey>
+<media-hotkey keys="&lt;" action="speedDown">
+</media-hotkey>
+<media-hotkey keys="f" action="toggleFullscreen">
+</media-hotkey>
+<media-hotkey keys="c" action="toggleSubtitles">
+</media-hotkey>
+<media-hotkey keys="i" action="togglePictureInPicture">
+</media-hotkey>
+<media-gesture type="tap" action="togglePaused" pointer="mouse" region="center">
+</media-gesture>
+<media-gesture type="tap" action="toggleControls" pointer="touch">
+</media-gesture>
+<media-gesture type="doubletap" action="seekStep" region="left">
+</media-gesture>
+<media-gesture type="doubletap" action="toggleFullscreen" region="center">
+</media-gesture>
+<media-gesture type="doubletap" action="seekStep" region="right">
+</media-gesture>
+<media-status-announcer class="media-status-announcer">
+</media-status-announcer>
+<div class="video-status-indicators">
+<media-volume-indicator class="media-indicator media-volume-indicator">
+<media-volume-indicator-fill class="media-indicator-content media-volume-indicator-fill">
+<media-icon name="volume-high" class="media-volume-indicator-high-icon">
+</media-icon>
+<media-icon name="volume-low" class="media-volume-indicator-low-icon">
+</media-icon>
+<media-icon name="volume-off" class="media-volume-indicator-off-icon">
+</media-icon>
+<media-volume-indicator-value class="media-volume-indicator-value">
+</media-volume-indicator-value>
+</media-volume-indicator-fill>
+</media-volume-indicator>
+<media-status-indicator actions="toggleSubtitles,toggleFullscreen,togglePictureInPicture" class="media-indicator media-status-indicator">
+<div class="media-indicator-content media-status-indicator-content">
+<media-icon name="captions-on" class="media-status-indicator-captions-on-icon">
+</media-icon>
+<media-icon name="captions-off" class="media-status-indicator-captions-off-icon">
+</media-icon>
+<media-icon name="fullscreen-enter" class="media-status-indicator-fullscreen-enter-icon">
+</media-icon>
+<media-icon name="fullscreen-exit" class="media-status-indicator-fullscreen-exit-icon">
+</media-icon>
+<media-icon name="pip-enter" class="media-status-indicator-pip-enter-icon">
+</media-icon>
+<media-icon name="pip-exit" class="media-status-indicator-pip-exit-icon">
+</media-icon>
+<media-status-indicator-value class="media-status-indicator-value">
+</media-status-indicator-value>
+</div>
+</media-status-indicator>
+<media-seek-indicator class="media-seek-indicator">
+<media-icon name="chevron" class="media-seek-indicator-icon">
+</media-icon>
+<media-seek-indicator-value class="media-seek-indicator-value">
+</media-seek-indicator-value>
+</media-seek-indicator>
+<media-status-indicator actions="togglePaused" class="media-playback-status-indicator">
+<media-icon name="play" class="media-playback-status-indicator-play-icon">
+</media-icon>
+<media-icon name="pause" class="media-playback-status-indicator-pause-icon">
+</media-icon>
+</media-status-indicator>
+</div>
+</media-container>`);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/video/skin2.js
+var skin_default = "video-player, live-video-player, media-i18n, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\nmedia-container video, media-container [slot=\"poster\"] {\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\nmedia-container video::-webkit-media-text-track-container {\n  z-index: 1;\n  scale: .98;\n  translate: 0 var(--media-caption-track-y, 0);\n  transition: translate var(--media-caption-track-duration, 0) ease-out;\n  transition-delay: var(--media-caption-track-delay, 0);\n  font-family: inherit;\n}\n\nmedia-tooltip-group, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\n:host {\n  width: 100%;\n  display: grid;\n}\n\nmedia-container {\n  min-width: 0;\n  min-height: 0;\n}\n\n.media-popover--volume:has(media-volume-slider[data-hidden]) {\n  display: none;\n}\n\n@layer base {\n  @scope (.media-skin) {\n    :scope, *, :before, :after {\n      box-sizing: border-box;\n    }\n\n    button {\n      font: inherit;\n      color: inherit;\n      text-transform: none;\n      letter-spacing: inherit;\n      appearance: none;\n      background: none;\n      margin: 0;\n    }\n\n    img, svg, media-icon {\n      max-width: 100%;\n      margin: 0;\n      display: block;\n    }\n\n    svg[fill=\"currentColor\"] {\n      fill: currentColor;\n    }\n\n    svg[fill=\"none\"] {\n      fill: none;\n    }\n\n    svg[stroke=\"currentColor\"] {\n      stroke: currentColor;\n    }\n\n    video {\n      border-radius: inherit;\n      object-fit: var(--media-object-fit, contain);\n      object-position: var(--media-object-position, center);\n      width: 100%;\n      max-width: 100%;\n      height: 100%;\n      margin: 0;\n      display: block;\n    }\n\n    media-icon > svg {\n      width: 100%;\n      height: 100%;\n    }\n\n    media-tooltip-group, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n      display: contents;\n    }\n\n    [hidden][hidden] {\n      display: none !important;\n    }\n  }\n\n  @media (prefers-reduced-motion: no-preference) {\n    .media-skin {\n      interpolate-size: allow-keywords;\n    }\n  }\n}\n\n@layer components {\n  @scope (.media-skin) {\n    :scope {\n      --media-caption-track-duration: var(--media-duration-controls);\n      --media-caption-track-delay: 25ms;\n      --media-caption-track-y: calc(var(--media-spacing) * -2);\n    }\n\n    video::-webkit-media-text-track-container {\n      z-index: 20;\n      scale: .98;\n      translate: 0 var(--media-caption-track-y);\n      transition: translate var(--media-caption-track-duration) ease-out;\n      transition-delay: var(--media-caption-track-delay);\n      font-family: inherit;\n    }\n\n    :scope[data-controls-visible] {\n      --media-caption-track-y: var(--media-caption-controls-y);\n    }\n\n    @container media-root (width >= 42rem) {\n      :scope[data-theme=\"minimal\"][data-controls-visible] video {\n        --media-caption-track-y: calc(var(--media-spacing) * -12);\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-buffering-indicator {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * 0);\n      color: var(--media-controls-foreground);\n      place-content: center;\n      display: none;\n      position: absolute;\n    }\n\n    .media-buffering-indicator:not([data-visible]) {\n      --media-spinner-animation: none;\n    }\n\n    .media-buffering-indicator:before {\n      inset: calc(var(--media-spacing) * 0);\n      background-color: var(--media-backdrop);\n      content: \"\";\n      backdrop-filter: var(--media-backdrop-filter-indicator);\n      position: absolute;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-buffering-indicator:before {\n        background-color: color-mix(in oklab, var(--media-backdrop) 35%, transparent);\n      }\n    }\n\n    .media-buffering-indicator[data-visible] {\n      display: grid;\n    }\n\n    .media-buffering-indicator-spinner-icon {\n      z-index: 30;\n      width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      position: relative;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-button {\n      width: var(--media-control-size);\n      height: var(--media-control-size);\n      min-height: calc(var(--media-spacing) * 0);\n      cursor: pointer;\n      touch-action: manipulation;\n      border-radius: var(--media-control-radius);\n      padding: calc(var(--media-spacing) * 0);\n      text-align: center;\n      color: inherit;\n      outline-offset: -2px;\n      transition-property: background-color, color, outline-offset, scale;\n      transition-duration: var(--media-duration);\n      will-change: scale;\n      -webkit-user-select: none;\n      user-select: none;\n      corner-shape: var(--media-control-corner-shape);\n      text-shadow: inherit;\n      background-color: #0000;\n      border-style: solid;\n      border-width: 0;\n      outline: 2px solid #0000;\n      flex-shrink: 0;\n      place-items: center;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: grid;\n    }\n\n    .media-button:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-button:not([aria-disabled=\"true\"]):active {\n      scale: .97;\n    }\n\n    .media-button[aria-disabled=\"true\"] {\n      cursor: not-allowed;\n      opacity: .5;\n    }\n\n    @media (prefers-reduced-motion: reduce) {\n      .media-button {\n        will-change: auto;\n        transition-property: background-color, color;\n        scale: 1;\n      }\n    }\n\n    .media-button:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n      background-color: var(--media-accent);\n      color: var(--media-accent-foreground);\n    }\n\n    @media (hover: hover) {\n      .media-button:hover:where(:not([aria-disabled=\"true\"])) {\n        background-color: var(--media-accent);\n        color: var(--media-accent-foreground);\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-dialog-actions {\n      gap: calc(var(--media-spacing) * 2);\n      flex-shrink: 0;\n      display: flex;\n    }\n\n    .media-dialog-backdrop {\n      inset: calc(var(--media-spacing) * 0);\n      z-index: 40;\n      background-color: var(--media-backdrop);\n      opacity: 1;\n      backdrop-filter: var(--media-backdrop-filter-dialog);\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-delay: var(--media-delay-dialog);\n      transition-duration: var(--media-duration-dialog);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-dialog-backdrop {\n        background-color: color-mix(in oklab, var(--media-backdrop) 20%, transparent);\n      }\n    }\n\n    .media-dialog-backdrop:not([data-open]) {\n      display: none;\n    }\n\n    .media-dialog-backdrop[data-ending-style] {\n      transition-delay: 0s;\n      transition-duration: var(--media-duration-slower);\n    }\n\n    .media-dialog-backdrop:is([data-starting-style], [data-ending-style]) {\n      opacity: 0;\n    }\n\n    .media-dialog-close {\n      height: var(--media-control-size);\n      width: 100%;\n      padding-inline: calc(var(--media-spacing) * 4);\n      padding-block: calc(var(--media-spacing) * 2);\n      flex: 1;\n      font-weight: 500;\n      background-color: var(--media-primary) !important;\n      color: var(--media-primary-foreground) !important;\n    }\n\n    .media-dialog-content {\n      min-height: calc(var(--media-spacing) * 0);\n      gap: calc(var(--media-spacing) * 2);\n      padding-inline: calc(var(--media-spacing) * 2);\n      padding-top: calc(var(--media-spacing) * 2);\n      padding-bottom: calc(var(--media-spacing) * 1.5);\n      flex-direction: column;\n      display: flex;\n      overflow-y: auto;\n    }\n\n    .media-dialog-description {\n      margin: calc(var(--media-spacing) * 0);\n      overflow-wrap: anywhere;\n      opacity: .7;\n    }\n\n    .media-dialog-popup {\n      z-index: 50;\n      max-height: calc(100% - .5rem);\n      width: var(--media-dialog-width);\n      max-width: var(--media-dialog-max-width);\n      gap: calc(var(--media-spacing) * 3);\n      border-radius: var(--media-dialog-radius);\n      background-color: var(--media-popover);\n      padding: calc(var(--media-spacing) * 3);\n      color: var(--media-popover-foreground);\n      box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n        var(--media-shadow-surface);\n      backdrop-filter: var(--media-backdrop-filter-surface);\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-delay: var(--media-delay-dialog);\n      transition-duration: var(--media-duration-dialog);\n      text-shadow: var(--media-text-shadow-dialog);\n      outline-style: none;\n      flex-direction: column;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: flex;\n      position: absolute;\n      top: 50%;\n      left: 50%;\n      translate: -50% -50%;\n    }\n\n    @media (forced-colors: active) {\n      .media-dialog-popup {\n        outline-offset: 2px;\n        outline: 2px solid #0000;\n      }\n    }\n\n    .media-dialog-popup:not([data-open]) {\n      display: none;\n    }\n\n    .media-dialog-popup:after {\n      content: \"\";\n      z-index: 10;\n      pointer-events: none;\n      border-radius: inherit;\n      box-shadow: var(--media-shadow-surface-inset);\n      position: absolute;\n      inset: 0;\n    }\n\n    .media-dialog-popup[data-ending-style] {\n      transition-delay: 0s;\n      transition-duration: var(--media-duration-slower);\n    }\n\n    .media-dialog-popup:is([data-starting-style], [data-ending-style]) {\n      scale: var(--media-hidden-popup-scale) var(--media-hidden-popup-scale);\n      opacity: 0;\n    }\n\n    .media-dialog-title {\n      margin: calc(var(--media-spacing) * 0);\n      font-size: calc(var(--media-spacing) * 3.75);\n      font-weight: 600;\n      line-height: 1.25;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-container, :scope.media-container {\n      isolation: isolate;\n      border-radius: var(--media-video-border-radius);\n      background-color: var(--media-background);\n      width: 100%;\n      height: 100%;\n      font-family: var(--media-font-family, \"Inter Variable\", Inter, ui-sans-serif, system-ui, sans-serif);\n      font-size: calc(var(--media-spacing) * 3.25);\n      -webkit-font-smoothing: auto;\n      -moz-osx-font-smoothing: auto;\n      outline-offset: -4px;\n      transition-property: outline-offset, outline-color;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-fast);\n      --spacing: var(--media-spacing);\n      outline: 2px solid #0000;\n      line-height: 1.5;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: block;\n      position: relative;\n      overflow: clip;\n      container: media-root / size;\n    }\n\n    .media-container:after, :scope.media-container:after {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * 0);\n      z-index: 10;\n      border-radius: inherit;\n      content: \"\";\n      box-shadow: 0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        inset 0 0 0 1px var(--media-frame-border);\n      position: absolute;\n    }\n\n    .media-container:focus-visible, :scope.media-container:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-container:fullscreen:after, :scope.media-container:fullscreen:after {\n      content: \"\";\n      display: none;\n    }\n  }\n\n  .media-container > slot::slotted(video), :scope.media-container > slot::slotted(video) {\n    margin: calc(var(--media-spacing) * 0);\n    border-radius: inherit;\n    object-fit: var(--media-object-fit, contain);\n    object-position: var(--media-object-position, center);\n    width: 100%;\n    max-width: 100%;\n    height: 100%;\n    display: block;\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-poster {\n      pointer-events: none;\n      border-radius: inherit;\n      width: 100%;\n      height: 100%;\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      transition-duration: var(--media-duration-slower);\n      position: absolute;\n      inset: 0;\n    }\n\n    .media-poster:not([data-visible]) {\n      opacity: 0;\n    }\n\n    .media-poster-image {\n      border-radius: inherit;\n      object-fit: var(--media-object-fit, contain);\n      object-position: var(--media-object-position, center);\n      width: 100%;\n      height: 100%;\n      position: absolute;\n      inset: 0;\n    }\n\n    .media-poster-image:not([src]):not([srcset]) {\n      visibility: hidden;\n    }\n  }\n\n  .media-poster > slot::slotted(img) {\n    border-radius: inherit;\n    object-fit: var(--media-object-fit, contain);\n    object-position: var(--media-object-position, center);\n    width: 100%;\n    height: 100%;\n    position: absolute;\n    inset: 0;\n  }\n\n  .media-poster > slot::slotted(img:not([src]):not([srcset])) {\n    visibility: hidden;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-poster {\n    pointer-events: none;\n    border-radius: inherit;\n    width: 100%;\n    height: 100%;\n    transition-property: opacity;\n    transition-duration: .15s;\n    transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n    transition-duration: var(--media-duration-slower);\n    position: absolute;\n    inset: 0;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-poster:not([data-visible]) {\n    opacity: 0;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-poster-image {\n    border-radius: inherit;\n    object-fit: var(--media-object-fit, contain);\n    object-position: var(--media-object-position, center);\n    width: 100%;\n    height: 100%;\n    position: absolute;\n    inset: 0;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-poster-image:not([src]):not([srcset]) {\n    visibility: hidden;\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-seek-indicator {\n      place-content: center;\n      gap: calc(var(--media-spacing) * 1);\n      padding: calc(var(--media-spacing) * 4);\n      text-align: center;\n      grid-row-start: 1;\n      grid-column-start: 2;\n      display: grid;\n    }\n\n    .media-seek-indicator[data-direction=\"backward\"] {\n      grid-column-start: 1;\n      justify-self: flex-start;\n    }\n\n    .media-seek-indicator[data-direction=\"forward\"] {\n      grid-column-start: 3;\n      justify-self: flex-end;\n    }\n\n    @container media-root (width >= 42rem) {\n      .media-seek-indicator {\n        padding: calc(var(--media-spacing) * 6);\n      }\n    }\n\n    .media-seek-indicator-icon {\n      width: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      height: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      transition-property: translate, opacity;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      display: none;\n    }\n\n    @scope (.media-seek-indicator) {\n      &[data-direction] .media-seek-indicator-icon {\n        display: block;\n      }\n    }\n\n    @scope (.media-seek-indicator) {\n      &[data-direction=\"backward\"] .media-seek-indicator-icon {\n        scale: -1 1;\n      }\n    }\n\n    @scope (.media-seek-indicator) {\n      &[data-direction=\"backward\"][data-starting-style] .media-seek-indicator-icon {\n        translate: var(--media-hidden-seek-offset) 0;\n      }\n    }\n\n    @scope (.media-seek-indicator) {\n      &[data-direction=\"forward\"][data-starting-style] .media-seek-indicator-icon {\n        translate: calc(var(--media-hidden-seek-offset) * -1) 0;\n      }\n    }\n\n    @scope (.media-seek-indicator) {\n      &:is([data-starting-style], [data-ending-style]) .media-seek-indicator-icon {\n        opacity: 0;\n      }\n    }\n\n    .media-seek-indicator-value {\n      font-variant-numeric: tabular-nums;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-status-announcer {\n      clip-path: inset(50%);\n      white-space: nowrap;\n      border-width: 0;\n      width: 1px;\n      height: 1px;\n      margin: -1px;\n      padding: 0;\n      position: absolute;\n      overflow: hidden;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-indicator {\n      pointer-events: none;\n      top: calc(var(--media-spacing) * 3);\n      transform-origin: top;\n      border-radius: var(--media-control-radius);\n      background-color: var(--media-backdrop);\n      color: var(--media-popover-foreground);\n      box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n        var(--media-shadow-surface);\n      backdrop-filter: var(--media-backdrop-filter-surface);\n      transition-duration: var(--media-duration-fast);\n      font-weight: 500;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-indicator {\n        background-color: color-mix(in oklab, var(--media-backdrop) 25%, transparent);\n      }\n    }\n\n    .media-indicator:after {\n      content: \"\";\n      z-index: 10;\n      pointer-events: none;\n      border-radius: inherit;\n      box-shadow: var(--media-shadow-surface-inset);\n      position: absolute;\n      inset: 0;\n    }\n\n    .media-indicator[data-ending-style] {\n      translate: 0 var(--media-hidden-indicator-offset);\n    }\n\n    @media (pointer: coarse) {\n      .media-indicator {\n        will-change: scale, translate, opacity;\n        transition-property: scale, translate, opacity;\n      }\n    }\n\n    @media (pointer: fine) {\n      .media-indicator {\n        will-change: scale, translate, filter, opacity;\n        transition-property: scale, translate, filter, opacity;\n      }\n    }\n\n    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {\n      .media-indicator {\n        background-color: var(--media-background);\n      }\n    }\n\n    .media-indicator:is([data-starting-style], [data-ending-style]) {\n      opacity: 0;\n      transition-duration: var(--media-duration-indicator);\n      transition-timing-function: cubic-bezier(.4, 0, 1, 1);\n    }\n\n    @media (pointer: fine) {\n      .media-indicator:is([data-starting-style], [data-ending-style]) {\n        scale: var(--media-hidden-indicator-scale) var(--media-hidden-indicator-scale);\n        filter: blur(var(--media-hidden-blur));\n      }\n    }\n\n    .media-indicator-content {\n      justify-content: space-between;\n      align-items: center;\n      gap: calc(var(--media-spacing) * 2);\n      padding-inline: calc(var(--media-spacing) * 2.5);\n      padding-block: calc(var(--media-spacing) * 1);\n    }\n\n    .media-playback-status-indicator {\n      background-color: var(--media-backdrop);\n      padding: calc(var(--media-spacing) * 4);\n      text-align: center;\n      backdrop-filter: var(--media-backdrop-filter-indicator);\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      border-radius: 9999px;\n      grid-row-start: 1;\n      grid-column-start: 2;\n      place-content: center;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: grid;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-playback-status-indicator {\n        background-color: color-mix(in oklab, var(--media-backdrop) 35%, transparent);\n      }\n    }\n\n    .media-playback-status-indicator[data-ending-style] {\n      transition-duration: var(--media-duration-fast);\n      transition-timing-function: cubic-bezier(.4, 0, 1, 1);\n    }\n\n    .media-playback-status-indicator:is([data-starting-style], [data-ending-style]) {\n      scale: var(--media-hidden-playback-scale) var(--media-hidden-playback-scale);\n      opacity: 0;\n    }\n\n    .media-playback-status-indicator-pause-icon {\n      width: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      height: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      scale: var(--media-hidden-icon-scale) var(--media-hidden-icon-scale);\n      opacity: 0;\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      grid-row-start: 1;\n      grid-column-start: 1;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    @scope (.media-playback-status-indicator) {\n      &[data-status=\"pause\"] .media-playback-status-indicator-pause-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-playback-status-indicator-play-icon {\n      width: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      height: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 1.5);\n      scale: var(--media-hidden-icon-scale) var(--media-hidden-icon-scale);\n      opacity: 0;\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      grid-row-start: 1;\n      grid-column-start: 1;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    @scope (.media-playback-status-indicator) {\n      &[data-status=\"play\"] .media-playback-status-indicator-play-icon {\n        opacity: 1;\n        translate: 1px;\n        scale: 1;\n      }\n    }\n\n    .media-status-indicator-captions-off-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"captions-off\"] .media-status-indicator-captions-off-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-captions-on-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"captions-on\"] .media-status-indicator-captions-on-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-content {\n      width: 100%;\n      display: flex;\n    }\n\n    .media-status-indicator-fullscreen-enter-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"fullscreen\"] .media-status-indicator-fullscreen-enter-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-fullscreen-exit-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"exit-fullscreen\"] .media-status-indicator-fullscreen-exit-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-pip-enter-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"pip\"] .media-status-indicator-pip-enter-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-pip-exit-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-status-indicator) {\n      &[data-status=\"exit-pip\"] .media-status-indicator-pip-exit-icon {\n        display: block;\n      }\n    }\n\n    .media-status-indicator-value {\n      mix-blend-mode: difference;\n      margin-left: auto;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-volume-indicator {\n      width: min(80%, 12rem);\n      transform: translateX(0);\n    }\n\n    @media (prefers-reduced-motion: no-preference) {\n      .media-volume-indicator:is([data-min], [data-max]):not([data-starting-style], [data-ending-style]) {\n        transition: transform .3s linear(0, -24 20%, 16 40%, -8 60%, 4 80%, 1);\n        transform: translateX(.25px);\n      }\n    }\n\n    .media-volume-indicator-fill {\n      border-radius: inherit;\n      background-image: linear-gradient(currentColor, currentColor);\n      background-size: var(--media-volume-fill, 0%) 100%;\n      width: 100%;\n      transition-property: background-size;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      background-position: 0;\n      background-repeat: no-repeat;\n      transition-timing-function: linear;\n      display: flex;\n    }\n\n    .media-volume-indicator-high-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-volume-indicator) {\n      &[data-level=\"high\"] .media-volume-indicator-high-icon {\n        display: block;\n      }\n    }\n\n    .media-volume-indicator-low-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-volume-indicator) {\n      &[data-level=\"low\"] .media-volume-indicator-low-icon {\n        display: block;\n      }\n    }\n\n    .media-volume-indicator-off-icon {\n      mix-blend-mode: difference;\n      flex-shrink: 0;\n      display: none;\n    }\n\n    @scope (.media-volume-indicator) {\n      &[data-level=\"off\"] .media-volume-indicator-off-icon {\n        display: block;\n      }\n    }\n\n    .media-volume-indicator-value {\n      mix-blend-mode: difference;\n      margin-left: auto;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .video-status-indicators {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * 0);\n      color: var(--media-controls-foreground);\n      grid-template-columns: repeat(3, minmax(0, 1fr));\n      place-items: center;\n      display: grid;\n      position: absolute;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-airplay-button:not([data-airplay-state=\"connected\"]) {\n      --media-icon-airplay-fill-animation: none;\n      --media-icon-airplay-triangle-animation: none;\n    }\n\n    .media-airplay-button-enter-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-airplay-button) {\n      &:not([data-airplay-state=\"connected\"]) .media-airplay-button-enter-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-airplay-button-exit-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-airplay-button) {\n      &[data-airplay-state=\"connected\"] .media-airplay-button-exit-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-button-icon {\n      width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      grid-row-start: 1;\n      grid-column-start: 1;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-popup {\n      margin: calc(var(--media-spacing) * 0);\n      color: inherit;\n      border-style: solid;\n      border-width: 0;\n      overflow: visible;\n    }\n\n    .media-popup[data-ending-style] {\n      transform: none;\n    }\n\n    .media-popup[data-starting-style] {\n      transform: translate(var(--media-popup-translate-x-distance, 0), var(--media-popup-translate-y-distance, 0));\n    }\n\n    .media-popup[data-side=\"bottom\"] {\n      transform-origin: top;\n      --media-popup-translate-y-distance: calc(var(--media-popup-translate-distance) * -1);\n    }\n\n    .media-popup[data-side=\"left\"] {\n      transform-origin: 100%;\n      --media-popup-translate-x-distance: var(--media-popup-translate-distance);\n    }\n\n    .media-popup[data-side=\"right\"] {\n      transform-origin: 0;\n      --media-popup-translate-x-distance: calc(var(--media-popup-translate-distance) * -1);\n    }\n\n    .media-popup[data-side=\"top\"] {\n      transform-origin: bottom;\n      --media-popup-translate-y-distance: var(--media-popup-translate-distance);\n    }\n\n    .media-popup:is([data-starting-style], [data-ending-style]) {\n      scale: var(--media-hidden-popup-scale) var(--media-hidden-popup-scale);\n      opacity: 0;\n      filter: blur(var(--media-hidden-popup-blur));\n    }\n\n    .media-popup-safe-area:before {\n      pointer-events: auto;\n      content: \"\";\n      position: absolute;\n    }\n\n    .media-popup-safe-area[data-side=\"bottom\"]:before {\n      inset-inline: calc(var(--media-spacing) * 0);\n      content: \"\";\n      height: var(--media-popup-side-offset);\n      bottom: 100%;\n    }\n\n    .media-popup-safe-area[data-side=\"left\"]:before {\n      inset-block: calc(var(--media-spacing) * 0);\n      content: \"\";\n      width: var(--media-popup-side-offset);\n      left: 100%;\n    }\n\n    .media-popup-safe-area[data-side=\"right\"]:before {\n      inset-block: calc(var(--media-spacing) * 0);\n      content: \"\";\n      width: var(--media-popup-side-offset);\n      right: 100%;\n    }\n\n    .media-popup-safe-area[data-side=\"top\"]:before {\n      inset-inline: calc(var(--media-spacing) * 0);\n      content: \"\";\n      height: var(--media-popup-side-offset);\n      top: 100%;\n    }\n\n    .media-popup-surface {\n      background-color: var(--media-popover);\n      color: var(--media-popover-foreground);\n      box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n        var(--media-shadow-surface);\n      backdrop-filter: var(--media-backdrop-filter-surface);\n    }\n\n    .media-popup-surface:after {\n      content: \"\";\n      z-index: 10;\n      pointer-events: none;\n      border-radius: inherit;\n      box-shadow: var(--media-shadow-surface-inset);\n      position: absolute;\n      inset: 0;\n    }\n\n    .media-popup-transition {\n      transition-property: opacity, filter, transform, scale;\n      transition-duration: var(--media-duration-fast);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    .media-popup-transition[data-ending-style] {\n      transition-duration: var(--media-duration-instant);\n    }\n\n    .media-tooltip {\n      border-radius: var(--media-control-radius);\n      padding-inline: calc(var(--media-spacing) * 2.5);\n      padding-block: calc(var(--media-spacing) * 1);\n      font-size: calc(var(--media-spacing) * 3.25);\n      white-space: nowrap;\n      --media-popup-side-offset: var(--media-tooltip-side-offset);\n    }\n\n    .media-tooltip[data-open] {\n      align-items: center;\n      gap: calc(var(--media-spacing) * 1);\n      display: flex;\n    }\n\n    .media-tooltip-shortcut {\n      border-radius: calc(var(--media-spacing) * 1);\n      background-color: var(--media-muted);\n      text-align: center;\n      min-width: 1.5em;\n      font-family: inherit;\n      font-size: calc(var(--media-spacing) * 2.75);\n      padding: .1em;\n      font-weight: 600;\n      line-height: 1.25;\n    }\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-popup-surface {\n    background-color: var(--media-popover);\n    color: var(--media-popover-foreground);\n    box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n      var(--media-shadow-surface);\n    backdrop-filter: var(--media-backdrop-filter-surface);\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-popup-surface:after {\n    content: \"\";\n    z-index: 10;\n    pointer-events: none;\n    border-radius: inherit;\n    box-shadow: var(--media-shadow-surface-inset);\n    position: absolute;\n    inset: 0;\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-captions-button-off-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-captions-button) {\n      &:not([data-active]) .media-captions-button-off-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-captions-button-on-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-captions-button) {\n      &[data-active] .media-captions-button-on-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-cast-button-enter-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-cast-button) {\n      &:not([data-cast-state=\"connected\"]) .media-cast-button-enter-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-cast-button-exit-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-cast-button) {\n      &[data-cast-state=\"connected\"] .media-cast-button-exit-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-fullscreen-button-enter-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-fullscreen-button) {\n      &:not([data-fullscreen]) .media-fullscreen-button-enter-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-fullscreen-button-exit-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-fullscreen-button) {\n      &[data-fullscreen] .media-fullscreen-button-exit-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-pip-button-enter-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-pip-button) {\n      &:not([data-pip]) .media-pip-button-enter-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-pip-button-exit-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-pip-button) {\n      &[data-pip] .media-pip-button-exit-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-play-button-pause-icon {\n      scale: var(--media-hidden-icon-scale) var(--media-hidden-icon-scale);\n      opacity: 0;\n    }\n\n    @scope (.media-play-button) {\n      &[data-started]:not([data-paused]):not([data-ended]) .media-play-button-pause-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-play-button-play-icon {\n      scale: var(--media-hidden-icon-scale) var(--media-hidden-icon-scale);\n      opacity: 0;\n    }\n\n    @scope (.media-play-button) {\n      &:not([data-ended]):not([data-started]) .media-play-button-play-icon, &:not([data-ended])[data-paused] .media-play-button-play-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-play-button-restart-icon {\n      scale: var(--media-hidden-icon-scale) var(--media-hidden-icon-scale);\n      opacity: 0;\n    }\n\n    @scope (.media-play-button) {\n      &[data-ended] .media-play-button-restart-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-mute-button-high-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-mute-button) {\n      &:not([data-muted]):not([data-volume-level=\"low\"]) .media-mute-button-high-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-mute-button-low-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-mute-button) {\n      &:not([data-muted])[data-volume-level=\"low\"] .media-mute-button-low-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n\n    .media-mute-button-off-icon {\n      opacity: 0;\n    }\n\n    @scope (.media-mute-button) {\n      &[data-muted] .media-mute-button-off-icon {\n        opacity: 1;\n        scale: 1;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-slider-buffer {\n      pointer-events: none;\n      border-radius: inherit;\n      transition-property: clip-path;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slider);\n      background-color: currentColor;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-slider-buffer {\n        background-color: color-mix(in oklab, currentcolor 20%, transparent);\n      }\n    }\n\n    @scope (.media-slider) {\n      &:focus-within .media-slider-buffer, &[data-dragging] .media-slider-buffer, &[data-seeking] .media-slider-buffer {\n        transition-duration: 0s;\n      }\n    }\n\n    .media-slider-buffer[data-orientation=\"horizontal\"] {\n      inset-block: calc(var(--media-spacing) * 0);\n      left: calc(var(--media-spacing) * 0);\n      width: 100%;\n      clip-path: inset(0 calc(100% - var(--media-slider-buffer)) 0 0 round var(--media-control-radius));\n    }\n\n    .media-slider-buffer[data-orientation=\"vertical\"] {\n      inset-inline: calc(var(--media-spacing) * 0);\n      bottom: calc(var(--media-spacing) * 0);\n      height: 100%;\n      clip-path: inset(calc(100% - var(--media-slider-buffer)) 0 0 0 round var(--media-control-radius));\n    }\n\n    .media-slider-fill {\n      pointer-events: none;\n      border-radius: inherit;\n      background-color: var(--media-primary);\n      transition-property: clip-path;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slider);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    @scope (.media-slider) {\n      &:focus-within .media-slider-fill, &[data-dragging] .media-slider-fill, &[data-seeking] .media-slider-fill {\n        transition-duration: 0s;\n      }\n    }\n\n    .media-slider-fill[data-orientation=\"horizontal\"] {\n      inset-block: calc(var(--media-spacing) * 0);\n      left: calc(var(--media-spacing) * 0);\n      width: 100%;\n      clip-path: inset(0 calc(100% - var(--media-slider-fill)) 0 0 round var(--media-control-radius));\n    }\n\n    @scope (.media-slider) {\n      &[data-dragging] .media-slider-fill[data-orientation=\"horizontal\"] {\n        clip-path: inset(0 calc(100% - var(--media-slider-pointer)) 0 0 round var(--media-control-radius));\n      }\n    }\n\n    .media-slider-fill[data-orientation=\"vertical\"] {\n      inset-inline: calc(var(--media-spacing) * 0);\n      bottom: calc(var(--media-spacing) * 0);\n      height: 100%;\n      clip-path: inset(calc(100% - var(--media-slider-fill)) 0 0 0 round var(--media-control-radius));\n    }\n\n    @scope (.media-slider) {\n      &[data-dragging] .media-slider-fill[data-orientation=\"vertical\"] {\n        clip-path: inset(calc(100% - var(--media-slider-pointer)) 0 0 0 round var(--media-control-radius));\n      }\n    }\n\n    .media-slider-thumb {\n      top: 50%;\n      left: var(--media-slider-fill);\n      z-index: 10;\n      width: calc(var(--media-spacing) * 3);\n      height: calc(var(--media-spacing) * 3);\n      border-radius: var(--media-control-radius);\n      box-shadow: 0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        var(--media-shadow-thumb);\n      outline-offset: -4px;\n      transition-property: opacity, height, width, outline-offset, left, top, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slider);\n      -webkit-user-select: none;\n      user-select: none;\n      background-color: currentColor;\n      outline: 4px solid #0000;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n      translate: -50% -50%;\n    }\n\n    @scope (.media-slider) {\n      &:focus-within .media-slider-thumb {\n        transition-property: opacity, height, width, outline-offset, scale;\n        transition-duration: .15s;\n        transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      }\n    }\n\n    @scope (.media-slider) {\n      &[data-dragging] .media-slider-thumb {\n        transition-property: opacity, height, width, outline-offset, scale;\n        transition-duration: .15s;\n        transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n        scale: .9;\n      }\n    }\n\n    .media-slider-thumb:after {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * -1);\n      border-radius: inherit;\n      opacity: 0;\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      content: \"\";\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n      scale: .5;\n      box-shadow: 0 0 #0000, 0 0 #0000, 0 0 #0000, 0 0 #0000, 0 0 0 2px;\n    }\n\n    @media (hover: hover) {\n      .media-slider-thumb:hover {\n        outline-offset: 0px;\n        outline-color: currentColor;\n      }\n\n      @supports (color: color-mix(in lab, red, red)) {\n        .media-slider-thumb:hover {\n          outline-color: color-mix(in oklab, currentcolor 15%, transparent);\n        }\n      }\n    }\n\n    .media-slider-thumb:focus-visible {\n      outline-offset: 0px;\n      outline-color: currentColor;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-slider-thumb:focus-visible {\n        outline-color: color-mix(in oklab, currentcolor 15%, transparent);\n      }\n    }\n\n    .media-slider-thumb:focus-visible:after {\n      content: \"\";\n      opacity: 1;\n      scale: 1;\n    }\n\n    @scope (.media-slider) {\n      &[data-dragging] .media-slider-thumb[data-orientation=\"horizontal\"] {\n        left: var(--media-slider-pointer);\n      }\n    }\n\n    .media-slider-thumb[data-orientation=\"vertical\"] {\n      top: calc(100% - var(--media-slider-fill));\n      left: 50%;\n    }\n\n    @scope (.media-slider) {\n      &[data-dragging] .media-slider-thumb[data-orientation=\"vertical\"] {\n        top: calc(100% - var(--media-slider-pointer));\n      }\n    }\n\n    .media-slider-track {\n      isolation: isolate;\n      -webkit-user-select: none;\n      user-select: none;\n      background-color: currentColor;\n      border-radius: 9999px;\n      width: 100%;\n      position: relative;\n      overflow: hidden;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-slider-track {\n        background-color: color-mix(in oklab, currentcolor 20%, transparent);\n      }\n    }\n\n    .media-slider-track[data-orientation=\"horizontal\"] {\n      height: calc(var(--media-spacing) * 1);\n    }\n\n    .media-slider-track[data-orientation=\"vertical\"] {\n      height: 100%;\n      width: calc(var(--media-spacing) * 1);\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-slider {\n      cursor: pointer;\n      border-radius: 9999px;\n      outline-style: none;\n      flex: 1;\n      justify-content: center;\n      align-items: center;\n      display: flex;\n      position: relative;\n    }\n\n    @media (forced-colors: active) {\n      .media-slider {\n        outline-offset: 2px;\n        outline: 2px solid #0000;\n      }\n    }\n\n    .media-slider[data-disabled] {\n      pointer-events: none;\n    }\n\n    .media-slider[data-orientation=\"horizontal\"] {\n      height: var(--media-slider-height, calc(var(--media-spacing) * 8));\n      min-width: calc(var(--media-spacing) * 18);\n    }\n\n    .media-slider[data-orientation=\"vertical\"] {\n      height: calc(var(--media-spacing) * 18);\n      width: calc(var(--media-spacing) * 8);\n      min-width: calc(var(--media-spacing) * 0);\n    }\n\n    .media-volume-slider-thumb {\n      opacity: 1;\n      scale: 1;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-volume-popover {\n      border-radius: var(--media-control-radius);\n      padding-inline: calc(var(--media-spacing) * 0);\n      padding-block: calc(var(--media-spacing) * 3);\n      --media-popup-side-offset: var(--media-popover-side-offset);\n    }\n\n    .media-volume-popover[data-side=\"right\"] {\n      padding: calc(var(--media-spacing) * 0);\n      padding-inline: calc(var(--media-spacing) * 3);\n      --media-popover-side-offset: 0rem;\n      border-radius: 0;\n      box-shadow: none !important;\n      backdrop-filter: none !important;\n      background-color: #0000 !important;\n    }\n\n    .media-volume-popover[data-side=\"right\"]:after {\n      content: \"\";\n      display: none;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-slider-preview {\n      height: calc(var(--media-spacing) * 1);\n      min-width: var(--media-slider-preview-max-width);\n      --media-slider-preview-max-height: var(--media-slider-preview-max-width);\n      --media-slider-preview-max-width: min(calc(var(--media-spacing) * 32), 100cqi);\n      position: relative;\n    }\n\n    .media-slider-preview:before {\n      pointer-events: none;\n      z-index: 1;\n      width: calc(var(--media-spacing) * 1);\n      height: calc(var(--media-spacing) * 1);\n      border-radius: var(--media-control-radius);\n      opacity: 0;\n      transition-property: opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      content: \"\";\n      background-color: currentColor;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n      top: 50%;\n      left: 50%;\n      translate: -50% -50%;\n      scale: .5;\n    }\n\n    .media-slider-preview[data-pointing]:not([data-dragging]):before {\n      content: \"\";\n      opacity: 1;\n      scale: 1;\n    }\n\n    @container media-root (width >= 30rem) {\n      .media-slider-preview {\n        --media-slider-preview-max-width: min(calc(var(--media-spacing) * 40), 100cqi);\n      }\n    }\n\n    @container media-root (width >= 42rem) {\n      .media-slider-preview {\n        --media-slider-preview-max-width: min(calc(var(--media-spacing) * 48), 100cqi);\n      }\n    }\n\n    .media-slider-preview-content {\n      max-width: var(--media-slider-preview-max-width);\n      transform-origin: bottom;\n      translate: -50% var(--media-hidden-preview-offset);\n      scale: var(--media-hidden-preview-scale) var(--media-hidden-preview-scale);\n      opacity: 0;\n      filter: blur(var(--media-hidden-blur));\n      transition-property: filter, opacity, scale;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    :where(.media-slider):has(:focus-visible) .media-slider-preview-content, :where(.media-slider-preview)[data-pointing] .media-slider-preview-content {\n      opacity: 1;\n      filter: none;\n      scale: 1;\n    }\n\n    .media-slider-thumbnail {\n      pointer-events: none;\n      bottom: calc(100% + var(--media-slider-preview-offset));\n      max-height: var(--media-slider-preview-max-height);\n      border-radius: var(--media-popup-radius);\n      background-color: var(--media-backdrop);\n      left: 50%;\n      overflow: hidden;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-slider-thumbnail {\n        background-color: color-mix(in oklab, var(--media-backdrop) 90%, transparent);\n      }\n    }\n\n    .media-slider-thumbnail:after {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * 0);\n      border-radius: inherit;\n      content: \"\";\n      background-image: var(--media-thumbnail-gradient);\n      position: absolute;\n    }\n\n    .media-slider-thumbnail[data-loading] {\n      aspect-ratio: 16 / 9;\n      width: var(--media-slider-preview-max-width);\n    }\n\n    .media-slider-thumbnail-image {\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: block;\n    }\n\n    @scope (.media-slider-thumbnail) {\n      &[data-loading] .media-slider-thumbnail-image {\n        opacity: 0;\n      }\n    }\n\n    .media-slider-thumbnail-spinner-icon {\n      z-index: 10;\n      width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      opacity: 0;\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n      top: 50%;\n      left: 50%;\n      translate: -50% -50%;\n    }\n\n    @scope (.media-slider-thumbnail) {\n      &:not([data-loading]) .media-slider-thumbnail-spinner-icon {\n        --media-spinner-animation: none;\n      }\n    }\n\n    @scope (.media-slider-thumbnail) {\n      &[data-loading] .media-slider-thumbnail-spinner-icon {\n        opacity: 1;\n      }\n    }\n\n    .media-time-slider-chapter {\n      inset: calc(var(--media-spacing) * 0);\n      min-height: calc(var(--media-spacing) * 0);\n      min-width: calc(var(--media-spacing) * 0);\n      --media-chapter-inset-end: .5;\n      --media-chapter-inset-start: .5;\n      justify-content: center;\n      align-items: center;\n      display: flex;\n      position: absolute;\n    }\n\n    .media-time-slider-chapter:first-child {\n      --media-chapter-inset-start: 0;\n    }\n\n    .media-time-slider-chapter:last-child {\n      --media-chapter-inset-end: 0;\n    }\n\n    .media-time-slider-chapter[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-chapter-end)) 0 var(--media-slider-chapter-start));\n    }\n\n    .media-time-slider-chapter[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-chapter-end)) 0 var(--media-slider-chapter-start) 0);\n    }\n\n    .media-time-slider-chapter-title {\n      max-width: var(--media-slider-preview-max-width);\n      min-width: calc(var(--media-spacing) * 0);\n      text-overflow: ellipsis;\n      white-space: nowrap;\n      padding-inline: calc(var(--media-spacing) * 6);\n      overflow: hidden;\n    }\n\n    .media-time-slider-chapter-title:empty {\n      display: none;\n    }\n\n    .media-time-slider-chapter-track {\n      transition-property: height, width;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    .media-time-slider-chapter-track[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-chapter-end) + var(--media-spacing) * var(--media-chapter-inset-end)) 0\n          calc(var(--media-slider-chapter-start) + var(--media-spacing) * var(--media-chapter-inset-start)) round\n          var(--media-control-radius));\n    }\n\n    @scope (.media-time-slider-chapter) {\n      &[data-highlighted] .media-time-slider-chapter-track[data-orientation=\"horizontal\"] {\n        height: calc(var(--media-spacing) * 1.75);\n      }\n    }\n\n    .media-time-slider-chapter-track[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-chapter-end) + var(--media-spacing) * var(--media-chapter-inset-end)) 0\n          calc(var(--media-slider-chapter-start) + var(--media-spacing) * var(--media-chapter-inset-start)) 0 round\n          var(--media-control-radius));\n    }\n\n    @scope (.media-time-slider-chapter) {\n      &[data-highlighted] .media-time-slider-chapter-track[data-orientation=\"vertical\"] {\n        width: calc(var(--media-spacing) * 1.75);\n      }\n    }\n\n    .media-time-slider-chapters {\n      width: 100%;\n      height: 100%;\n      min-height: calc(var(--media-spacing) * 0);\n      min-width: calc(var(--media-spacing) * 0);\n      border-radius: inherit;\n      flex: 1;\n      align-items: center;\n      display: flex;\n      position: relative;\n    }\n\n    .media-time-slider-preview-content {\n      bottom: calc(100% + var(--media-slider-preview-label-offset));\n      font-variant-numeric: tabular-nums;\n      flex-direction: column;\n      align-items: center;\n      display: flex;\n      left: 50%;\n    }\n\n    .media-time-slider-thumb {\n      opacity: 0;\n      scale: .8;\n    }\n\n    .media-time-slider-thumb:focus-visible, .media-time-slider-thumb[data-interactive] {\n      opacity: 1;\n    }\n\n    @media (pointer: fine) {\n      @media (hover: hover) {\n        @scope (.media-slider) {\n          &:hover .media-time-slider-thumb {\n            opacity: 1;\n            scale: 1;\n          }\n        }\n      }\n    }\n\n    .media-time-slider-value {\n      font-variant-numeric: tabular-nums;\n    }\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-preview-content {\n    max-width: var(--media-slider-preview-max-width);\n    transform-origin: bottom;\n    translate: -50% var(--media-hidden-preview-offset);\n    scale: var(--media-hidden-preview-scale) var(--media-hidden-preview-scale);\n    opacity: 0;\n    filter: blur(var(--media-hidden-blur));\n    transition-property: filter, opacity, scale;\n    transition-duration: .15s;\n    transition-duration: var(--media-duration);\n    transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    position: absolute;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) :where(.media-slider):has(:focus-visible) .media-slider-preview-content, :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) :where(.media-slider-preview)[data-pointing] .media-slider-preview-content {\n    opacity: 1;\n    filter: none;\n    scale: 1;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail {\n    pointer-events: none;\n    bottom: calc(100% + var(--media-slider-preview-offset));\n    max-height: var(--media-slider-preview-max-height);\n    border-radius: var(--media-popup-radius);\n    background-color: var(--media-backdrop);\n    left: 50%;\n    overflow: hidden;\n  }\n\n  @supports (color: color-mix(in lab, red, red)) {\n    :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail {\n      background-color: color-mix(in oklab, var(--media-backdrop) 90%, transparent);\n    }\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail:after {\n    pointer-events: none;\n    inset: calc(var(--media-spacing) * 0);\n    border-radius: inherit;\n    content: \"\";\n    background-image: var(--media-thumbnail-gradient);\n    position: absolute;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail[data-loading] {\n    aspect-ratio: 16 / 9;\n    width: var(--media-slider-preview-max-width);\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail-image {\n    transition-property: opacity;\n    transition-duration: .15s;\n    transition-duration: var(--media-duration);\n    transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    display: block;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) :where(.media-slider-thumbnail)[data-loading] .media-slider-thumbnail-image {\n    opacity: 0;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) .media-slider-thumbnail-spinner-icon {\n    z-index: 10;\n    width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n    height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n    opacity: 0;\n    filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n    transition-property: opacity;\n    transition-duration: .15s;\n    transition-duration: var(--media-duration);\n    transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    position: absolute;\n    top: 50%;\n    left: 50%;\n    translate: -50% -50%;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) :where(.media-slider-thumbnail):not([data-loading]) .media-slider-thumbnail-spinner-icon {\n    --media-spinner-animation: none;\n  }\n\n  :where(.media-skin[data-theme=\"default\"][data-preset=\"video\"]) :where(.media-slider-thumbnail)[data-loading] .media-slider-thumbnail-spinner-icon {\n    opacity: 1;\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    \n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-menu-back-chevron {\n      width: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 7 / 9);\n      height: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 7 / 9);\n      color: var(--media-muted-foreground);\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      flex-shrink: 0;\n      rotate: 180deg;\n    }\n\n    @scope (.media-menu-back-item) {\n      &:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) .media-menu-back-chevron {\n        color: inherit;\n      }\n    }\n\n    @media (hover: hover) {\n      @scope (.media-menu-back-item) {\n        &:hover:where(:not([aria-disabled=\"true\"])) .media-menu-back-chevron {\n          color: inherit;\n        }\n      }\n    }\n\n    .media-menu-back-chevron:dir(rtl) {\n      rotate: 0deg;\n      scale: 1;\n    }\n\n    .media-menu-forward-chevron {\n      width: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 7 / 9);\n      height: calc(var(--media-icon-size, calc(var(--media-spacing) * 4.5)) * 7 / 9);\n      color: var(--media-muted-foreground);\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      flex-shrink: 0;\n    }\n\n    @scope (.media-menu-trigger-item) {\n      &:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) .media-menu-forward-chevron {\n        color: inherit;\n      }\n    }\n\n    @media (hover: hover) {\n      @scope (.media-menu-trigger-item) {\n        &:hover:where(:not([aria-disabled=\"true\"])) .media-menu-forward-chevron {\n          color: inherit;\n        }\n      }\n    }\n\n    .media-menu-forward-chevron:dir(rtl) {\n      scale: -1 1;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-menu-item-indicator {\n      opacity: 0;\n      flex-shrink: 0;\n      margin-inline-start: auto;\n      margin-inline-end: calc(var(--media-spacing) * -1);\n    }\n\n    @scope (.media-menu-radio-item) {\n      &[aria-checked=\"true\"] .media-menu-item-indicator {\n        opacity: 1;\n      }\n    }\n\n    .media-menu-radio-item {\n      cursor: pointer;\n      justify-content: space-between;\n      align-items: center;\n      gap: calc(var(--media-spacing) * 1.5);\n      border-radius: var(--media-menu-item-radius);\n      padding-inline: calc(var(--media-spacing) * 2);\n      padding-block: calc(var(--media-spacing) * 1.5);\n      text-align: start;\n      white-space: nowrap;\n      color: inherit;\n      font-variant-numeric: tabular-nums;\n      outline-offset: -2px;\n      transition-property: background-color, color;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-fast);\n      -webkit-user-select: none;\n      user-select: none;\n      text-shadow: 0 1px 0 var(--media-shadow-current-color);\n      outline: 2px solid #0000;\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      display: flex;\n      position: relative;\n    }\n\n    .media-menu-radio-item:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-menu-radio-item[aria-disabled=\"true\"] {\n      pointer-events: none;\n      cursor: not-allowed;\n      opacity: .5;\n    }\n\n    .media-menu-radio-item[data-availability=\"unavailable\"], .media-menu-radio-item[data-availability=\"unsupported\"] {\n      display: none;\n    }\n\n    .media-menu-radio-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n      background-color: var(--media-accent);\n      color: var(--media-accent-foreground);\n    }\n\n    @media (hover: hover) {\n      .media-menu-radio-item:hover:where(:not([aria-disabled=\"true\"])) {\n        background-color: var(--media-accent);\n        color: var(--media-accent-foreground);\n      }\n    }\n\n    @supports (top: anchor(top)) {\n      .media-menu-radio-item {\n        transition-duration: var(--media-duration-instant);\n      }\n\n      .media-menu-radio-item[data-highlighted] {\n        anchor-name: --media-menu-item-highlight-anchor;\n      }\n\n      .media-menu-radio-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n        transition-duration: var(--media-duration-slow);\n        background-color: #0000;\n      }\n\n      @media (hover: hover) {\n        .media-menu-radio-item:hover:where(:not([aria-disabled=\"true\"])) {\n          transition-duration: var(--media-duration-slow);\n          background-color: #0000;\n        }\n      }\n    }\n\n    .media-menu-radio-item-icon {\n      width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      color: var(--media-muted-foreground);\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      flex-shrink: 0;\n    }\n\n    @scope (.media-menu-radio-item) {\n      &:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) .media-menu-radio-item-icon {\n        color: inherit;\n      }\n    }\n\n    @media (hover: hover) {\n      @scope (.media-menu-radio-item) {\n        &:hover:where(:not([aria-disabled=\"true\"])) .media-menu-radio-item-icon {\n          color: inherit;\n        }\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-menu-back-item {\n      margin-bottom: calc(var(--media-spacing) * .5);\n      cursor: pointer;\n      align-items: center;\n      gap: calc(var(--media-spacing) * 1.5);\n      border-radius: var(--media-menu-item-radius);\n      width: 100%;\n      padding-inline: calc(var(--media-spacing) * 2);\n      padding-block: calc(var(--media-spacing) * 1.5);\n      text-align: start;\n      white-space: nowrap;\n      outline-offset: -2px;\n      transition-property: background-color, color;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-fast);\n      -webkit-user-select: none;\n      user-select: none;\n      text-shadow: 0 1px 0 var(--media-shadow-current-color);\n      outline: 2px solid #0000;\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      display: flex;\n      position: relative;\n    }\n\n    .media-menu-back-item:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-menu-back-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n      background-color: var(--media-accent);\n      color: var(--media-accent-foreground);\n    }\n\n    @media (hover: hover) {\n      .media-menu-back-item:hover:where(:not([aria-disabled=\"true\"])) {\n        background-color: var(--media-accent);\n        color: var(--media-accent-foreground);\n      }\n    }\n\n    @supports (top: anchor(top)) {\n      .media-menu-back-item {\n        transition-duration: var(--media-duration-instant);\n      }\n\n      .media-menu-back-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n        transition-duration: var(--media-duration-slow);\n      }\n\n      @media (hover: hover) {\n        .media-menu-back-item:hover:where(:not([aria-disabled=\"true\"])) {\n          transition-duration: var(--media-duration-slow);\n        }\n      }\n    }\n\n    .media-menu-content {\n      max-height: inherit;\n      overscroll-behavior: none;\n      transition-property: translate, filter;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-menu);\n      anchor-scope: --media-menu-item-highlight-anchor;\n      outline-style: none;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n      overflow: auto;\n    }\n\n    @media (forced-colors: active) {\n      .media-menu-content {\n        outline-offset: 2px;\n        outline: 2px solid #0000;\n      }\n    }\n\n    .media-menu-content:not([data-submenu]) {\n      inset-inline: calc(var(--media-spacing) * 1);\n      top: calc(var(--media-spacing) * 1);\n      gap: calc(var(--media-spacing) * .5);\n      flex-direction: column;\n      display: flex;\n    }\n\n    .media-menu-content[data-submenu] {\n      inset-inline: calc(var(--media-spacing) * 0);\n      top: calc(var(--media-spacing) * 0);\n      z-index: 10;\n      max-height: inherit;\n      padding: calc(var(--media-spacing) * 1);\n    }\n\n    .media-menu-content:not([data-submenu])[data-child-open] {\n      filter: blur(var(--media-hidden-blur));\n      translate: -100%;\n    }\n\n    .media-menu-content:not([data-submenu])[data-child-open]:before {\n      content: \"\";\n      display: none;\n    }\n\n    .media-menu-content[data-submenu]:is([data-starting-style], [data-ending-style]) {\n      pointer-events: none;\n      filter: blur(var(--media-hidden-blur));\n      overflow: hidden;\n      translate: 100%;\n    }\n\n    @supports (top: anchor(top)) {\n      .media-menu-content:before {\n        content: \"\";\n        position-anchor: --media-menu-item-highlight-anchor;\n        inset: anchor(inside);\n        overflow-anchor: none;\n        pointer-events: none;\n        border-radius: var(--media-menu-item-radius);\n        background-color: var(--media-accent);\n        transition: inset var(--media-duration-fast) ease-in-out;\n        position: absolute;\n      }\n\n      .media-menu-content:has([data-highlighted=\"\"]):before {\n        content: \"\";\n        transition-duration: 0s;\n      }\n    }\n\n    .media-menu-content:not([data-submenu])[data-child-open]:dir(rtl) {\n      translate: 100%;\n    }\n\n    .media-menu-content[data-submenu]:is([data-starting-style], [data-ending-style]):dir(rtl) {\n      translate: -100%;\n    }\n\n    .media-menu-hint {\n      min-width: calc(var(--media-spacing) * 0);\n      align-items: center;\n      gap: calc(var(--media-spacing) * 1);\n      color: currentColor;\n      margin-inline-start: auto;\n      padding-inline-start: calc(var(--media-spacing) * 2);\n      display: inline-flex;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-menu-hint {\n        color: color-mix(in oklab, currentcolor 65%, transparent);\n      }\n    }\n\n    .media-menu-hint-label {\n      max-width: calc(var(--media-spacing) * 24);\n      text-overflow: ellipsis;\n      white-space: nowrap;\n      overflow: hidden;\n    }\n\n    .media-menu-radio-group {\n      max-height: inherit;\n      gap: calc(var(--media-spacing) * .5);\n      anchor-scope: --media-menu-item-highlight-anchor;\n      flex-direction: column;\n      display: flex;\n    }\n\n    @supports (top: anchor(top)) {\n      .media-menu-radio-group:before {\n        content: \"\";\n        position-anchor: --media-menu-item-highlight-anchor;\n        inset: anchor(inside);\n        overflow-anchor: none;\n        pointer-events: none;\n        border-radius: var(--media-menu-item-radius);\n        background-color: var(--media-accent);\n        transition: inset var(--media-duration-fast) ease-in-out;\n        position: absolute;\n      }\n\n      .media-menu-radio-group:has([data-highlighted=\"\"]):before {\n        content: \"\";\n        transition-duration: 0s;\n      }\n    }\n\n    .media-menu-separator {\n      margin-block: calc(var(--media-spacing) * 1);\n      border-bottom-style: solid;\n      border-bottom-width: 1px;\n      border-color: var(--media-border);\n      box-shadow: 0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        0 0 #0000,\n        var(--media-shadow-separator);\n      display: block;\n    }\n\n    @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {\n      .media-menu-separator {\n        border-color: var(--media-foreground);\n      }\n\n      @supports (color: color-mix(in lab, red, red)) {\n        .media-menu-separator {\n          border-color: color-mix(in oklab, var(--media-foreground) 25%, transparent);\n        }\n      }\n    }\n\n    .media-menu-trigger-item {\n      cursor: pointer;\n      justify-content: space-between;\n      align-items: center;\n      gap: calc(var(--media-spacing) * 1.5);\n      border-radius: var(--media-menu-item-radius);\n      padding-inline: calc(var(--media-spacing) * 2);\n      padding-block: calc(var(--media-spacing) * 1.5);\n      text-align: start;\n      white-space: nowrap;\n      color: inherit;\n      font-variant-numeric: tabular-nums;\n      outline-offset: -2px;\n      transition-property: background-color, color;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-fast);\n      -webkit-user-select: none;\n      user-select: none;\n      text-shadow: 0 1px 0 var(--media-shadow-current-color);\n      outline: 2px solid #0000;\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n      display: flex;\n      position: relative;\n    }\n\n    .media-menu-trigger-item:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-menu-trigger-item[aria-disabled=\"true\"] {\n      pointer-events: none;\n      cursor: not-allowed;\n      opacity: .5;\n    }\n\n    .media-menu-trigger-item[data-availability=\"unavailable\"], .media-menu-trigger-item[data-availability=\"unsupported\"] {\n      display: none;\n    }\n\n    .media-menu-trigger-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n      background-color: var(--media-accent);\n      color: var(--media-accent-foreground);\n    }\n\n    @media (hover: hover) {\n      .media-menu-trigger-item:hover:where(:not([aria-disabled=\"true\"])) {\n        background-color: var(--media-accent);\n        color: var(--media-accent-foreground);\n      }\n    }\n\n    @supports (top: anchor(top)) {\n      .media-menu-trigger-item {\n        transition-duration: var(--media-duration-instant);\n      }\n\n      .media-menu-trigger-item[data-highlighted] {\n        anchor-name: --media-menu-item-highlight-anchor;\n      }\n\n      .media-menu-trigger-item:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) {\n        transition-duration: var(--media-duration-slow);\n        background-color: #0000;\n      }\n\n      @media (hover: hover) {\n        .media-menu-trigger-item:hover:where(:not([aria-disabled=\"true\"])) {\n          transition-duration: var(--media-duration-slow);\n          background-color: #0000;\n        }\n      }\n    }\n\n    .media-menu-trigger-item-icon {\n      width: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      height: var(--media-icon-size, calc(var(--media-spacing) * 4.5));\n      color: var(--media-muted-foreground);\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      flex-shrink: 0;\n    }\n\n    @scope (.media-menu-trigger-item) {\n      &:where(:focus-visible, [aria-expanded=\"true\"], [data-highlighted]):where(:not([aria-disabled=\"true\"])) .media-menu-trigger-item-icon {\n        color: inherit;\n      }\n    }\n\n    @media (hover: hover) {\n      @scope (.media-menu-trigger-item) {\n        &:hover:where(:not([aria-disabled=\"true\"])) .media-menu-trigger-item-icon {\n          color: inherit;\n        }\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-menu-badge {\n      border-radius: var(--media-control-radius);\n      background-color: var(--media-accent);\n      padding-inline: calc(var(--media-spacing) * 1.5);\n      font-size: .7em;\n      font-weight: 600;\n    }\n\n    .media-menu-tier {\n      color: currentColor;\n      padding-inline-start: calc(var(--media-spacing) * .5);\n      padding-top: 1px;\n      font-size: .7em;\n      font-weight: 600;\n      line-height: 1;\n    }\n\n    @supports (color: color-mix(in lab, red, red)) {\n      .media-menu-tier {\n        color: color-mix(in oklab, currentcolor 70%, transparent);\n      }\n    }\n\n    @scope (.media-menu-trigger-item) {\n      \n    }\n\n    @media (hover: hover) {\n      @scope (.media-menu-trigger-item) {\n        \n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-menu-popup {\n      margin: calc(var(--media-spacing) * 0);\n      height: var(--media-menu-height);\n      max-height: min(var(--media-menu-available-height, calc(var(--media-spacing) * 56)),\n        calc(var(--media-spacing) * 56));\n      width: var(--media-menu-width);\n      max-width: var(--media-menu-available-width);\n      min-width: calc(var(--media-spacing) * 44);\n      overscroll-behavior: none;\n      border-radius: var(--media-popup-radius);\n      padding: calc(var(--media-spacing) * 1);\n      transition-property: opacity, filter, transform, scale;\n      transition-duration: var(--media-duration-fast);\n      --media-popup-side-offset: var(--media-popover-side-offset);\n      border-style: solid;\n      border-width: 0;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      overflow: hidden !important;\n    }\n\n    .media-menu-popup:is([data-starting-style], [data-ending-style]) {\n      transition-property: opacity, filter, transform, scale;\n      transition-duration: var(--media-duration-fast);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    .media-menu-resizable-popup {\n      transition-property: opacity, filter, transform, scale, width, height;\n      transition-duration: var(--media-duration-fast), var(--media-duration-fast), var(--media-duration-fast), var(--media-duration-fast),\n        var(--media-duration-menu), var(--media-duration-menu);\n    }\n\n    .media-settings-menu-trigger-icon {\n      transition-property: transform, translate, scale, rotate;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration);\n      transition-timing-function: cubic-bezier(.4, 0, .2, 1);\n    }\n\n    @scope (.media-settings-menu-trigger) {\n      &[aria-expanded=\"true\"] .media-settings-menu-trigger-icon {\n        rotate: 90deg;\n      }\n    }\n\n    @media (prefers-reduced-motion: reduce) {\n      .media-settings-menu-trigger-icon {\n        transition-property: none !important;\n      }\n    }\n\n    .media-settings-menu-trigger-label {\n      clip-path: inset(50%);\n      white-space: nowrap;\n      border-width: 0;\n      width: 1px;\n      height: 1px;\n      margin: -1px;\n      padding: 0;\n      position: absolute;\n      overflow: hidden;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    \n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    \n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .video-controls-backdrop {\n      pointer-events: none;\n      inset: calc(var(--media-spacing) * 0);\n      z-index: 10;\n      border-radius: inherit;\n      background-image: var(--media-controls-gradient);\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-controls);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      position: absolute;\n    }\n\n    .video-controls-backdrop:not([data-visible]) {\n      opacity: 0;\n    }\n\n    @container media-root (width < 32rem) {\n      .video-controls-captions-button {\n        display: none;\n      }\n    }\n\n    .video-controls-content {\n      padding: calc(var(--media-spacing) * 1);\n      color: var(--media-controls-foreground);\n      transition-property: filter, opacity, scale, translate;\n      transition-duration: .15s;\n      transition-duration: calc(var(--media-duration-controls) / 2);\n      text-shadow: 0 1px 0 var(--media-shadow-current-color);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: contents;\n    }\n\n    @container media-root (width >= 32rem) {\n      .video-controls-content {\n        inset-inline: calc(var(--media-spacing) * 2);\n        bottom: calc(var(--media-spacing) * 2);\n        z-index: 30;\n        border-radius: var(--media-controls-radius);\n        background-color: var(--media-popover);\n        color: var(--media-popover-foreground);\n        box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n          var(--media-shadow-surface);\n        backdrop-filter: var(--media-backdrop-filter-surface);\n        align-items: center;\n        display: flex;\n        position: absolute;\n      }\n\n      .video-controls-content:not([data-visible]) {\n        pointer-events: none;\n        translate: 0 var(--media-hidden-offset);\n        scale: var(--media-hidden-scale) var(--media-hidden-scale);\n        opacity: 0;\n        transition-duration: var(--media-duration-controls);\n      }\n\n      .video-controls-content:after {\n        content: \"\";\n        z-index: 10;\n        pointer-events: none;\n        border-radius: inherit;\n        box-shadow: var(--media-shadow-surface-inset);\n        position: absolute;\n        inset: 0;\n      }\n\n      @media (pointer: fine) {\n        .video-controls-content:not([data-visible]) {\n          filter: blur(var(--media-hidden-blur));\n        }\n      }\n    }\n\n    @container media-root (width >= 42rem) {\n      .video-controls-content {\n        inset-inline: calc(var(--media-spacing) * 3);\n        bottom: calc(var(--media-spacing) * 3);\n      }\n    }\n\n    .video-controls-primary {\n      inset-inline: calc(var(--media-spacing) * 2);\n      bottom: calc(var(--media-spacing) * 2);\n      z-index: 30;\n      transform-origin: bottom;\n      border-radius: var(--media-controls-radius);\n      padding: calc(var(--media-spacing) * .5);\n      transition-property: filter, opacity, scale, translate;\n      transition-duration: .15s;\n      transition-duration: calc(var(--media-duration-controls) / 2);\n      align-items: center;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: flex;\n      position: absolute;\n    }\n\n    @container media-root (width >= 32rem) {\n      .video-controls-primary {\n        display: contents;\n      }\n    }\n\n    @container media-root (width < 32rem) {\n      .video-controls-primary {\n        background-color: var(--media-popover);\n        color: var(--media-popover-foreground);\n        box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n          var(--media-shadow-surface);\n        backdrop-filter: var(--media-backdrop-filter-surface);\n      }\n\n      @scope (.video-controls-content) {\n        &:not([data-visible]) .video-controls-primary {\n          pointer-events: none;\n          translate: 0 var(--media-hidden-offset);\n          scale: var(--media-hidden-scale) var(--media-hidden-scale);\n          opacity: 0;\n          transition-duration: var(--media-duration-controls);\n        }\n      }\n\n      .video-controls-primary:after {\n        content: \"\";\n        z-index: 10;\n        pointer-events: none;\n        border-radius: inherit;\n        box-shadow: var(--media-shadow-surface-inset);\n        position: absolute;\n        inset: 0;\n      }\n\n      @media (pointer: fine) {\n        @scope (.video-controls-content) {\n          &:not([data-visible]) .video-controls-primary {\n            filter: blur(var(--media-hidden-blur));\n          }\n        }\n      }\n    }\n\n    .video-controls-secondary {\n      top: calc(var(--media-spacing) * 2);\n      right: calc(var(--media-spacing) * 2);\n      z-index: 30;\n      transform-origin: top;\n      border-radius: var(--media-controls-radius);\n      padding: calc(var(--media-spacing) * .5);\n      transition-property: filter, opacity, scale, translate;\n      transition-duration: .15s;\n      transition-duration: calc(var(--media-duration-controls) / 2);\n      align-items: center;\n      gap: 1px;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n      display: flex;\n      position: absolute;\n    }\n\n    @container media-root (width >= 32rem) {\n      .video-controls-secondary {\n        padding: calc(var(--media-spacing) * 0);\n        position: static;\n      }\n    }\n\n    @container media-root (width < 32rem) {\n      .video-controls-secondary {\n        background-color: var(--media-popover);\n        color: var(--media-popover-foreground);\n        box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),\n          var(--media-shadow-surface);\n        backdrop-filter: var(--media-backdrop-filter-surface);\n      }\n\n      @scope (.video-controls-content) {\n        &:not([data-visible]) .video-controls-secondary {\n          pointer-events: none;\n          translate: 0 calc(var(--media-hidden-offset) * -1);\n          scale: var(--media-hidden-scale) var(--media-hidden-scale);\n          opacity: 0;\n          transition-duration: var(--media-duration-controls);\n        }\n      }\n\n      .video-controls-secondary:after {\n        content: \"\";\n        z-index: 10;\n        pointer-events: none;\n        border-radius: inherit;\n        box-shadow: var(--media-shadow-surface-inset);\n        position: absolute;\n        inset: 0;\n      }\n\n      @media (pointer: fine) {\n        @scope (.video-controls-content) {\n          &:not([data-visible]) .video-controls-secondary {\n            filter: blur(var(--media-hidden-blur));\n          }\n        }\n      }\n    }\n\n    @container media-root (width >= 32rem) {\n      .video-controls-settings-button {\n        margin-inline-start: 1px;\n      }\n    }\n\n    .video-controls-volume-button {\n      margin-inline-start: 1px;\n    }\n\n    .video-time-slider-group {\n      align-items: center;\n      gap: calc(var(--media-spacing) * 2.5);\n      padding-inline: calc(var(--media-spacing) * 2);\n      flex: 1;\n      display: flex;\n      container: media-time / inline-size;\n    }\n\n    @container media-root (width >= 32rem) {\n      .video-time-slider-group {\n        padding-inline: calc(var(--media-spacing) * 3);\n      }\n    }\n\n    @container media-time (width < 16rem) {\n      .video-time-value {\n        display: none;\n      }\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    .media-time-toggle {\n      cursor: pointer;\n      font-variant-numeric: tabular-nums;\n      outline-offset: -2px;\n      transition-property: outline-color, outline-offset;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-fast);\n      border-radius: .25rem;\n      outline: 2px solid #0000;\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    .media-time-toggle:focus-visible {\n      outline-offset: 2px;\n      outline-color: var(--media-ring);\n    }\n\n    .media-time-toggle[aria-disabled=\"true\"] {\n      cursor: not-allowed;\n      opacity: .5;\n    }\n\n    .media-time-value {\n      font-variant-numeric: tabular-nums;\n      transition-property: opacity;\n      transition-duration: .15s;\n      transition-duration: var(--media-duration-slow);\n      transition-timing-function: cubic-bezier(0, 0, .2, 1);\n    }\n\n    .media-time-value[data-unavailable] {\n      opacity: .5;\n    }\n  }\n\n  @scope (.media-skin[data-theme=\"default\"][data-preset=\"video\"]) {\n    @media (pointer: fine) {\n      .video-skin:not([data-controls-visible]), :scope.video-skin:not([data-controls-visible]) {\n        cursor: none;\n      }\n    }\n  }\n}\n\n@layer utilities;\n\n@layer base.theme {\n  .media-skin {\n    --media-background: oklch(0% 0 0);\n    --media-foreground: oklch(100% 0 0);\n    --media-controls: oklch(0% 0 0 / .35);\n    --media-controls-foreground: var(--media-foreground);\n    --media-popover: oklch(100% 0 0 / .1);\n    --media-popover-foreground: var(--media-foreground);\n    --media-primary: var(--media-accent-color, var(--media-default-accent-color));\n    --media-primary-foreground: var(--media-accent-text-color, contrast-color(var(--media-accent-color, var(--media-default-accent-color))));\n    --media-accent: var(--media-accent-color, color-mix(in oklab, var(--media-default-accent-color) 10%, transparent));\n    --media-accent-foreground: var(--media-accent-text-color, contrast-color(var(--media-accent-color, var(--media-internal-accent-text-fallback, oklch(0% 0 0)))));\n    --media-muted: oklch(100% 0 0 / .15);\n    --media-muted-foreground: oklch(100% 0 0 / .65);\n    --media-border: oklch(0% 0 0 / .1);\n    --media-ring: oklch(100% 0 0);\n    --media-backdrop: oklch(0% 0 0);\n    --media-live-color: oklch(65% .22 27);\n    --media-shadow-surface: 0 1px 3px 0 oklch(0% 0 0 / .15), 0 1px 2px -1px oklch(0% 0 0 / .15);\n    --media-shadow-surface-inset: inset 0 1px 0 0 #ffffff1a, inset 0 0 0 1px #ffffff0d;\n    --media-shadow-thumb: 0 0 0 1px #0000001a, 0 1px 3px 0 #00000059, 0 1px 2px -1px #00000059;\n    --media-shadow-tooltip: 0 0 0 1px var(--media-border), var(--media-shadow-surface);\n    --media-shadow-separator: 0 1px 0 0 oklch(100% 0 0 / .075);\n    --media-shadow-current-color: oklch(from currentColor 0 0 0 / clamp(0, calc((l - .5) * .5), .15));\n    --media-shadow-subtle-current-color: oklch(from var(--media-shadow-current-color) l c h / calc(alpha * .4));\n    --media-text-shadow-dialog: 0 1px 0 #00000040;\n    --media-backdrop-filter-surface: blur(16px) saturate(150%);\n    --media-backdrop-filter-indicator: blur(8px);\n    --media-backdrop-filter-dialog: blur(16px) saturate(150%);\n    --media-control-corner-shape: round;\n    --media-control-radius: 99px;\n    --media-control-size: calc(var(--media-spacing) * 9);\n    --media-controls-radius: var(--media-control-radius);\n    --media-default-accent-color: oklch(100% 0 0);\n    --media-duration-instant: 50ms;\n    --media-duration-fast: .1s;\n    --media-duration: .15s;\n    --media-duration-slow: .2s;\n    --media-duration-slower: .25s;\n    --media-duration-controls: .1s;\n    --media-duration-dialog: .35s;\n    --media-duration-indicator: var(--media-duration-slower);\n    --media-duration-menu: .25s;\n    --media-duration-slider: var(--media-duration-fast);\n    --media-delay-dialog: .1s;\n    --media-hidden-scale: .95;\n    --media-hidden-blur: 8px;\n    --media-hidden-offset: calc(var(--media-spacing) * 1);\n    --media-hidden-icon-scale: 0;\n    --media-hidden-indicator-scale: .9;\n    --media-hidden-indicator-offset: -25%;\n    --media-hidden-playback-scale: .85;\n    --media-hidden-popup-scale: .95;\n    --media-hidden-popup-blur: 4px;\n    --media-hidden-preview-scale: .8;\n    --media-hidden-preview-offset: calc(var(--media-spacing) * 2);\n    --media-hidden-seek-offset: 60%;\n    --media-menu-item-radius: calc(var(--media-spacing) * 2);\n    --media-popover-boundary-offset: calc(var(--media-spacing) * 3);\n    --media-popover-side-offset: calc(var(--media-spacing) * 3);\n    --media-popup-radius: calc(var(--media-spacing) * 3);\n    --media-popup-translate-distance: calc(var(--media-spacing) * 2);\n    --media-tooltip-boundary-offset: var(--media-popover-boundary-offset);\n    --media-tooltip-side-offset: var(--media-popover-side-offset);\n    --media-dialog-radius: calc(var(--media-spacing) * 7);\n    --media-dialog-width: calc(100% - var(--media-spacing) * 6);\n    --media-dialog-max-width: calc(var(--media-spacing) * 72);\n    --media-slider-preview-label-offset: calc(var(--media-spacing) * 10.5);\n    --media-video-border-radius: var(--media-border-radius, 28px);\n    --media-scale: 1;\n    --media-scrollbar-thumb-color: oklch(from currentColor l c h / .3);\n    --media-spacing: calc(var(--media-scale-unit, 16px) * var(--media-scale) / 4);\n    scrollbar-color: var(--media-scrollbar-thumb-color) transparent;\n    scrollbar-width: thin;\n  }\n\n  .media-skin::-webkit-scrollbar-thumb {\n    background: var(--media-scrollbar-thumb-color);\n    border-radius: 9999px;\n  }\n\n  .media-skin:fullscreen {\n    --media-object-fit: contain;\n    --media-video-border-radius: 0;\n  }\n\n  @media (width >= 1280px) {\n    .media-skin:fullscreen {\n      --media-scale: 1.25;\n    }\n  }\n\n  @media (width >= 1536px) {\n    .media-skin:fullscreen {\n      --media-scale: 1.5;\n    }\n  }\n\n  @media (width >= 1920px) {\n    .media-skin:fullscreen {\n      --media-scale: 1.75;\n    }\n  }\n\n  .media-skin[data-theme=\"minimal\"] {\n    --media-control-corner-shape: squircle;\n    --media-control-radius: calc(var(--media-spacing) * 2);\n    --media-control-size: calc(var(--media-spacing) * 9.5);\n    --media-controls-radius: calc(var(--media-spacing) * 3);\n    --media-popover: oklch(0% 0 0 / .5);\n    --media-border: oklch(100% 0 0 / .1);\n    --media-shadow-surface: 0 1px 2px oklch(0% 0 0 / .2);\n    --media-shadow-thumb: 0 0 0 1px #00000026, 0 1px 3px 0 #00000026, 0 1px 2px -1px #00000026;\n    --media-text-shadow-dialog: 0 1px 0 #00000080;\n    --media-backdrop-filter-dialog: blur(16px) saturate(120%);\n    --media-shadow-tooltip: 0 0 0 1px var(--media-border), 0 4px 6px -1px oklch(0% 0 0 / .2), 0 2px 4px -2px oklch(0% 0 0 / .2);\n    --media-duration-dialog: var(--media-duration);\n    --media-duration-indicator: .4s;\n    --media-hidden-offset: 100%;\n    --media-hidden-indicator-offset: -100%;\n    --media-menu-item-radius: calc(var(--media-spacing) * 1.5);\n    --media-popover-boundary-offset: calc(var(--media-spacing) * 2);\n    --media-popover-side-offset: calc(var(--media-spacing) * 5);\n    --media-popup-radius: calc(var(--media-spacing) * 2.5);\n    --media-popup-translate-distance: calc(var(--media-spacing) * 2);\n    --media-dialog-width: 100%;\n    --media-dialog-max-width: calc(var(--media-spacing) * 64);\n    --media-slider-preview-label-offset: calc(var(--media-spacing) * 5);\n    --media-video-border-radius: var(--media-border-radius, 12px);\n  }\n\n  .media-skin:is([data-preset=\"video\"], [data-preset=\"live-video\"]) {\n    --media-frame-border: var(--media-border-color, light-dark(#0000001a, #ffffff26));\n    --media-controls-gradient: linear-gradient(to top in oklab,\n      oklch(from var(--media-backdrop) l c h / .5),\n      oklch(from var(--media-backdrop) l c h / .3) 25%,\n      transparent);\n    --media-caption-controls-y: calc(var(--media-spacing) * -14);\n    --media-slider-preview-offset: calc(var(--media-spacing) * 9);\n    --media-thumbnail-gradient: linear-gradient(to top,\n      oklch(from var(--media-backdrop) l c h / .5),\n      oklch(from var(--media-backdrop) l c h / .1),\n      transparent);\n  }\n\n  .media-skin:is([data-preset=\"video\"], [data-preset=\"live-video\"])[data-theme=\"minimal\"] {\n    --media-frame-border: var(--media-border-color, light-dark(#00000026, #ffffff26));\n    --media-controls-gradient: linear-gradient(to top in oklab,\n      oklch(from var(--media-backdrop) l c h / .7),\n      oklch(from var(--media-backdrop) l c h / .5) calc(var(--media-spacing) * 30),\n      transparent);\n    --media-indicator-gradient: linear-gradient(to bottom,\n      oklch(from var(--media-backdrop) l c h / .35),\n      oklch(from var(--media-backdrop) l c h / .2) calc(var(--media-spacing) * 12),\n      transparent);\n    --media-caption-controls-y: calc(var(--media-spacing) * -18);\n    --media-slider-preview-offset: calc(var(--media-spacing) * 11);\n  }\n}\n\n@layer base.preferences {\n  @media (pointer: fine) and (prefers-reduced-motion: no-preference) {\n    .media-skin:not([data-controls-visible]) {\n      --media-duration-controls: .3s;\n    }\n  }\n\n  @media (pointer: coarse) and (prefers-reduced-motion: no-preference) {\n    .media-skin:not([data-controls-visible]) {\n      --media-duration-controls: .15s;\n    }\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    .media-skin {\n      --media-duration-fast: var(--media-duration-instant);\n      --media-duration: var(--media-duration-instant);\n      --media-duration-slow: var(--media-duration-instant);\n      --media-duration-slower: var(--media-duration-instant);\n      --media-duration-controls: var(--media-duration-instant);\n      --media-duration-dialog: var(--media-duration-instant);\n      --media-duration-indicator: var(--media-duration-instant);\n      --media-duration-menu: 0s;\n      --media-duration-slider: 0s;\n      --media-delay-dialog: 0s;\n      --media-hidden-scale: 1;\n      --media-hidden-blur: 0px;\n      --media-hidden-offset: 0px;\n      --media-hidden-icon-scale: 1;\n      --media-hidden-indicator-scale: 1;\n      --media-hidden-indicator-offset: 0px;\n      --media-hidden-playback-scale: 1;\n      --media-hidden-popup-scale: 1;\n      --media-hidden-popup-blur: 0px;\n      --media-hidden-preview-scale: 1;\n      --media-hidden-preview-offset: 0px;\n      --media-hidden-seek-offset: 0px;\n      --media-popup-translate-distance: 0px;\n      --media-spinner-animation: none;\n      --media-icon-airplay-fill-animation: none;\n      --media-icon-airplay-triangle-animation: none;\n    }\n  }\n\n  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {\n    .media-skin {\n      --media-popover: var(--media-background);\n      --media-scrollbar-thumb-color: oklch(from currentColor l c h / .8);\n      --media-backdrop-filter-surface: none;\n      --media-backdrop-filter-indicator: none;\n      --media-backdrop-filter-dialog: none;\n      --media-shadow-surface-inset: inset 0 1px 0 0 #ffffff40, inset 0 0 0 1px #ffffff20;\n      scrollbar-width: auto;\n    }\n  }\n\n  @media (forced-colors: active) {\n    .media-skin {\n      --media-border: CanvasText;\n      --media-frame-border: CanvasText;\n      --media-popover: Canvas;\n      --media-popover-foreground: CanvasText;\n      --media-ring: CanvasText;\n      --media-shadow-surface-inset: inset 0 1px 0 0 CanvasText, inset 0 0 0 1px CanvasText;\n    }\n  }\n}\n";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/presets/video/skin.js
+var VideoSkinElement = class extends SkinElement {
+	static {
+		this.tagName = "video-skin";
+	}
+	static {
+		this.styles = createShadowStyle(skin_default);
+	}
+	static {
+		this.template = template;
+	}
+};
 var i18nContext = n(Symbol.for("@videojs/i18n"));
 //#endregion
 //#region node_modules/@videojs/html/dist/default/i18n/controller.js
@@ -11924,7 +12629,7 @@ function createTextMixin({ context }) {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/text/text-element.js
+//#region node_modules/@videojs/html/dist/default/ui/text/element.js
 var I18nTextMixin = createTextMixin({ context: i18nContext });
 var TextElement = class extends I18nTextMixin(ReactiveElement) {
 	static {
@@ -11932,177 +12637,178 @@ var TextElement = class extends I18nTextMixin(ReactiveElement) {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/hotkey/aria-key-shortcuts-controller.js
-var AriaKeyShortcutsController = class {
-	#host;
-	#action;
-	#getValue;
-	#container;
-	#unsubscribe = null;
-	constructor(host, action, options = {}) {
-		this.#host = host;
-		this.#action = action;
-		this.#getValue = options.value;
-		this.#container = new s$1(host, {
-			context: containerContext,
-			callback: (ctx) => this.#connect(ctx?.container),
-			subscribe: true
-		});
-		host.addController(this);
-	}
-	get value() {
-		return this.aria;
-	}
-	get aria() {
-		return this.details.aria;
-	}
-	get shortcut() {
-		return this.details.shortcut;
-	}
-	get details() {
-		const container = this.#container.value?.container;
-		if (!container) return {};
-		return getHotkeyCoordinator(container).getShortcut(this.#action, this.#getValue?.());
-	}
-	hostConnected() {
-		this.#connect(this.#container.value?.container);
-	}
-	hostDisconnected() {
-		this.#disconnect();
-	}
-	#connect(container) {
-		this.#disconnect();
-		if (!container) return;
-		const coordinator = getHotkeyCoordinator(container);
-		const notify = () => {
-			this.#host.requestUpdate();
-		};
-		this.#unsubscribe = coordinator.subscribeShortcutChanges(notify);
-		notify();
-	}
-	#disconnect() {
-		this.#unsubscribe?.();
-		this.#unsubscribe = null;
-	}
-};
+//#region node_modules/@videojs/html/dist/default/define/i18n.js
+safeDefine(I18nProviderElement);
+safeDefine(TextElement);
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/media-button-element.js
-function getLabelParams(core, state) {
-	return core.getLabelParams?.(state);
-}
-var MediaButtonElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.label = "";
-		this.hotkeyAction = void 0;
-		this.#disconnect = null;
-		this.#hotkeyRegistry = null;
-		this.#i18n = new I18nController(this, i18nContext);
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/airplay-enter.js
+var airPlayEnterIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5l-.005.18a3.5 3.5 0 0 1-3.027 3.288L13 12h1.5a1.5 1.5 0 0 0 1.5-1.5v-5A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v5A1.5 1.5 0 0 0 3.5 12H5l-1.968 1.967A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M8.631 10.902a.5.5 0 0 1 .738 0l4.363 4.76a.5.5 0 0 1-.369.838H4.637a.5.5 0 0 1-.369-.838z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/airplay-exit.js
+var airPlayExitIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><style>@keyframes media-icon-airplay-triangle{0%{translate:0 0}to{translate:0-2px}}@keyframes media-icon-airplay-fill{0%{opacity:0}to{opacity:.2}}@media (prefers-reduced-motion:reduce){:root{--media-icon-airplay-fill-animation:none;--media-icon-airplay-triangle-animation:none}}</style><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5a3.5 3.5 0 0 1-3.032 3.468L9.354 8.354a.5.5 0 0 0-.708 0l-5.615 5.614A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\" style=\"animation:var(--media-icon-airplay-fill-animation, media-icon-airplay-fill 1s ease-in-out infinite alternate)\"/><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5l-.005.18a3.5 3.5 0 0 1-3.027 3.288L13 12h1.5a1.5 1.5 0 0 0 1.5-1.5v-5A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v5A1.5 1.5 0 0 0 3.5 12H5l-1.968 1.967A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M8.631 10.902a.5.5 0 0 1 .738 0l4.363 4.76a.5.5 0 0 1-.369.838H4.637a.5.5 0 0 1-.369-.838z\" style=\"animation:var(--media-icon-airplay-triangle-animation, media-icon-airplay-triangle 1s ease-in-out infinite alternate)\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/captions-off.js
+var captionsOffIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><rect width=\"16\" height=\"12\" x=\"1\" y=\"3\" stroke=\"currentColor\" stroke-width=\"2\" rx=\"3\"/><rect width=\"3\" height=\"2\" x=\"3\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"2\" height=\"2\" x=\"13\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"4\" height=\"2\" x=\"11\" y=\"11\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"5\" height=\"2\" x=\"7\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"7\" height=\"2\" x=\"3\" y=\"11\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/captions-on.js
+var captionsOnIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M15 2a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zM4 11a1 1 0 1 0 0 2h5a1 1 0 1 0 0-2zm8 0a1 1 0 1 0 0 2h2a1 1 0 1 0 0-2zM4 8a1 1 0 0 0 0 2h1a1 1 0 0 0 0-2zm4 0a1 1 0 0 0 0 2h3a1 1 0 1 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/cast-enter.js
+var castEnterIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v7l-.005.18a3.5 3.5 0 0 1-3.315 3.315L14.5 16h-7c0-.693-.096-1.363-.271-2H14.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v3.271A7.5 7.5 0 0 0 0 8.5v-3A3.5 3.5 0 0 1 3.5 2zM0 12a4 4 0 0 1 4 4H2.5A2.5 2.5 0 0 0 0 13.5z\"/><path d=\"M0 9.5A6.5 6.5 0 0 1 6.5 16H5a5 5 0 0 0-5-5zm0 5A1.5 1.5 0 0 1 1.5 16h-1a.5.5 0 0 1-.5-.5z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/cast-exit.js
+var castExitIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v7a3.5 3.5 0 0 1-3.5 3.5h-7c0-.693-.096-1.363-.271-2H14.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v3.271A7.5 7.5 0 0 0 0 8.5v-3A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M13.5 5.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H6.634A7.53 7.53 0 0 0 3.5 9.366V6.5a1 1 0 0 1 1-1zM0 12a4 4 0 0 1 4 4H2.5A2.5 2.5 0 0 0 0 13.5z\"/><path d=\"M0 9.5A6.5 6.5 0 0 1 6.5 16H5a5 5 0 0 0-5-5zm0 5A1.5 1.5 0 0 1 1.5 16h-1a.5.5 0 0 1-.5-.5z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/check.js
+var checkIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 10.455 6.5 13 14 5\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/chevron.js
+var chevronIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"2\" d=\"m11.964 9.014-4.95-4.95m0 9.9 4.95-4.95\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/fullscreen-enter.js
+var fullscreenEnterIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9.57 3.617A1 1 0 0 0 8.646 3H4c-.552 0-1 .449-1 1v4.646a.996.996 0 0 0 1.001 1 1 1 0 0 0 .706-.293l4.647-4.647a1 1 0 0 0 .216-1.089m4.812 4.812a1 1 0 0 0-1.089.217l-4.647 4.647a.998.998 0 0 0 .708 1.706H14c.552 0 1-.449 1-1V9.353a1 1 0 0 0-.618-.924\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/fullscreen-exit.js
+var fullscreenExitIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M7.883 1.93a.99.99 0 0 0-1.09.217L2.146 6.793A.998.998 0 0 0 2.853 8.5H7.5c.551 0 1-.449 1-1V2.854a1 1 0 0 0-.617-.924m7.263 7.57H10.5c-.551 0-1 .449-1 1v4.646a.996.996 0 0 0 1.001 1.001 1 1 0 0 0 .706-.293l4.646-4.646a.998.998 0 0 0-.707-1.707z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/gear.js
+var gearIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M7.519 2.184c.357-1.578 2.605-1.579 2.962 0a1.518 1.518 0 0 0 2.292.949c1.368-.864 2.957.727 2.094 2.096-.56.886-.074 2.06.949 2.292 1.579.356 1.578 2.606 0 2.962a1.52 1.52 0 0 0-.95 2.293c.864 1.369-.725 2.96-2.093 2.095a1.52 1.52 0 0 0-2.292.95c-.357 1.578-2.606 1.578-2.962 0a1.52 1.52 0 0 0-2.292-.95c-1.368.864-2.957-.726-2.094-2.095a1.52 1.52 0 0 0-.949-2.293c-1.579-.356-1.579-2.606 0-2.962a1.52 1.52 0 0 0 .95-2.292c-.864-1.369.725-2.96 2.093-2.096.887.56 2.061.074 2.292-.95m1.48 3.474a3.343 3.343 0 1 0 .002 6.687 3.343 3.343 0 0 0-.002-6.687\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/pause.js
+var pauseIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><rect width=\"5\" height=\"14\" x=\"2\" y=\"2\" rx=\"1.75\"/><rect width=\"5\" height=\"14\" x=\"11\" y=\"2\" rx=\"1.75\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/pip-enter.js
+var pipEnterIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M13 2a4 4 0 0 1 4 4v2.036A3.5 3.5 0 0 0 16.5 8H15V6.273C15 5.018 13.96 4 12.679 4H4.32C3.04 4 2 5.018 2 6.273v5.454C2 12.982 3.04 14 4.321 14H6v1.5q0 .255.036.5H4a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4z\"/><rect width=\"10\" height=\"7\" x=\"8\" y=\"10\" rx=\"2\"/><path d=\"M7.129 5.547a.6.6 0 0 0-.656.13L3.677 8.473A.6.6 0 0 0 4.102 9.5h2.796c.332 0 .602-.27.602-.602V6.103a.6.6 0 0 0-.371-.556\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/pip-exit.js
+var pipExitIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M13 2a4 4 0 0 1 4 4v2.036A3.5 3.5 0 0 0 16.5 8H15V6.273C15 5.018 13.96 4 12.679 4H4.32C3.04 4 2 5.018 2 6.273v5.454C2 12.982 3.04 14 4.321 14H6v1.5q0 .255.036.5H4a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4z\"/><rect width=\"10\" height=\"7\" x=\"8\" y=\"10\" rx=\"2\"/><path d=\"M4.871 10.454a.6.6 0 0 0 .656-.131l2.796-2.796A.6.6 0 0 0 7.898 6.5H5.102a.603.603 0 0 0-.602.602v2.795a.6.6 0 0 0 .371.556\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/play.js
+var playIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"m14.051 10.723-7.985 4.964a1.98 1.98 0 0 1-2.758-.638A2.06 2.06 0 0 1 3 13.964V4.036C3 2.91 3.895 2 5 2c.377 0 .747.109 1.066.313l7.985 4.964a2.057 2.057 0 0 1 .627 2.808c-.16.257-.373.475-.627.637\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/restart.js
+var restartIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9 1a7.98 7.98 0 0 0-6.132 2.867l-1.441-1.44A.25.25 0 0 0 1 2.604V6.75c0 .138.112.25.25.25h4.146a.25.25 0 0 0 .177-.427L4.29 5.29A5.99 5.99 0 0 1 9 3a6 6 0 1 1-6 6H1a8 8 0 1 0 8-8\"/><path d=\"m11.61 9.639-3.331 2.07a.826.826 0 0 1-1.15-.266.86.86 0 0 1-.129-.452V6.849C7 6.38 7.374 6 7.834 6c.158 0 .312.045.445.13l3.331 2.071a.858.858 0 0 1 0 1.438\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/speech.js
+var speechIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M6 12a5 5 0 0 1 4.511 2.843c.273.57-.203 1.157-.835 1.157H2.325c-.633 0-1.109-.587-.836-1.157A5 5 0 0 1 6.001 12M8.5 8.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0\"/><path fill-opacity=\".5\" d=\"M14.5 2A1.5 1.5 0 0 1 16 3.5v2A1.5 1.5 0 0 1 14.5 7H12l-1.146 1.146A.5.5 0 0 1 10 7.793v-.88A1.5 1.5 0 0 1 9 5.5v-2A1.5 1.5 0 0 1 10.5 2z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/speed.js
+var speedIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9 18q-.213 0-.424-.012h.85Q9.214 18 9 18M9 2a8 8 0 0 1 8 8c0 1.975-.719 3.78-1.905 5.175a.75.75 0 0 1-1.204.018l-1.509-1.971a.75.75 0 0 1 .596-1.206h1.674a6 6 0 1 0-11.304 0h1.68a.75.75 0 0 1 .596 1.206l-1.507 1.971a.75.75 0 0 1-1.133.07l-.003.004A8 8 0 0 1 9 2\"/><rect width=\"6\" height=\"2\" x=\"6\" y=\"14\" fill-opacity=\".5\" rx=\"1\"/><path d=\"M8.3 6.318c.246-.64 1.154-.64 1.4 0L10.732 9h-.002a2 2 0 1 1-3.46 0h-.001z\"/><g fill-opacity=\".5\"><circle cx=\"5\" cy=\"10.25\" r=\".75\"/><circle cx=\"13\" cy=\"10.25\" r=\".75\"/><circle cx=\"6\" cy=\"7.25\" r=\".75\"/><circle cx=\"12\" cy=\"7.25\" r=\".75\"/></g></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/spinner.js
+var spinnerIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"2\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><style>@keyframes media-spinner-fade{0%{opacity:1}to{opacity:0}}.media-spinner__segment{animation:var(--media-spinner-animation, media-spinner-fade 1s steps(8, end) infinite);animation-delay:var(--media-spinner-delay)}@media (prefers-reduced-motion:reduce){.media-spinner__segment{animation:none}}</style><path d=\"M9 1.5v3\" class=\"media-spinner__segment\" opacity=\".5\" style=\"--media-spinner-delay:0s\"/><path d=\"m14.5 3.5-2 2\" class=\"media-spinner__segment\" opacity=\".45\" style=\"--media-spinner-delay:0.125s\"/><path d=\"M16.5 9h-3\" class=\"media-spinner__segment\" opacity=\".4\" style=\"--media-spinner-delay:0.25s\"/><path d=\"m14.5 14.5-2-2\" class=\"media-spinner__segment\" opacity=\".35\" style=\"--media-spinner-delay:0.375s\"/><path d=\"M9 16.5v-3\" class=\"media-spinner__segment\" opacity=\".3\" style=\"--media-spinner-delay:0.5s\"/><path d=\"m3.5 14.5 2-2\" class=\"media-spinner__segment\" opacity=\".25\" style=\"--media-spinner-delay:0.625s\"/><path d=\"M1.5 9h3\" class=\"media-spinner__segment\" opacity=\".15\" style=\"--media-spinner-delay:0.75s\"/><path d=\"m3.5 3.5 2 2\" class=\"media-spinner__segment\" opacity=\".1\" style=\"--media-spinner-delay:0.875s\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/switches.js
+var switchesIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M12.5 9.5a3.5 3.5 0 1 1 0 7h-7a3.5 3.5 0 1 1 0-7zm-2 1.5a2 2 0 1 0 0 4h2a2 2 0 1 0 0-4z\"/><path fill-opacity=\".5\" d=\"M12.5 1.5a3.5 3.5 0 1 1 0 7h-7a3.5 3.5 0 1 1 0-7zM5.5 3a2 2 0 1 0 0 4h2a2 2 0 1 0 0-4z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/volume-high.js
+var volumeHighIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M15.6 3.3c-.4-.4-1-.4-1.4 0s-.4 1 0 1.4C15.4 5.9 16 7.4 16 9s-.6 3.1-1.8 4.3c-.4.4-.4 1 0 1.4.2.2.5.3.7.3.3 0 .5-.1.7-.3C17.1 13.2 18 11.2 18 9s-.9-4.2-2.4-5.7\"/><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752m10.568.59a.91.91 0 0 1 0-1.316.91.91 0 0 1 1.316 0c1.203 1.203 1.47 2.216 1.522 3.208q.012.255.011.51c0 1.16-.358 2.733-1.533 3.803a.7.7 0 0 1-.298.156c-.382.106-.873-.011-1.018-.156a.91.91 0 0 1 0-1.316c.57-.57.995-1.551.995-2.487 0-.944-.26-1.667-.995-2.402\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/volume-low.js
+var volumeLowIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752m10.568.59a.91.91 0 0 1 0-1.316.91.91 0 0 1 1.316 0c1.203 1.203 1.47 2.216 1.522 3.208q.012.255.011.51c0 1.16-.358 2.733-1.533 3.803a.7.7 0 0 1-.298.156c-.382.106-.873-.011-1.018-.156a.91.91 0 0 1 0-1.316c.57-.57.995-1.551.995-2.487 0-.944-.26-1.667-.995-2.402\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/html/default/volume-off.js
+var volumeOffIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752M14.5 7.586l-1.768-1.768a1 1 0 1 0-1.414 1.414L13.085 9l-1.767 1.768a1 1 0 0 0 1.414 1.414l1.768-1.768 1.768 1.768a1 1 0 0 0 1.414-1.414L15.914 9l1.768-1.768a1 1 0 0 0-1.414-1.414z\"/></svg>";
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/dist/element/base.js
+var HTMLElementBase = globalThis.HTMLElement ?? class {};
+var MediaIconElement = class MediaIconElement extends HTMLElementBase {
+	static #families = new Map();
+	static #loaders = new Map();
+	static #loading = new Map();
+	static #instances = new Set();
+	static register(family, icons) {
+		const familyIcons = MediaIconElement.#families.get(family) ?? new Map();
+		for (const [name, svg] of Object.entries(icons)) familyIcons.set(name, svg);
+		MediaIconElement.#families.set(family, familyIcons);
+		for (const icon of MediaIconElement.#instances) if (icon.#family === family) icon.#render();
 	}
-	static {
-		this.properties = {
-			label: { type: String },
-			disabled: { type: Boolean }
-		};
+	static registerLoader(family, load) {
+		MediaIconElement.#loaders.set(family, load);
+		for (const icon of MediaIconElement.#instances) if (icon.#family === family) icon.#render();
 	}
-	getIsButtonDisabled() {
-		return this.disabled || !this.mediaState.value;
+	static load(family) {
+		if (MediaIconElement.#families.has(family)) return Promise.resolve();
+		const pending = MediaIconElement.#loading.get(family);
+		if (pending) return pending;
+		const loader = MediaIconElement.#loaders.get(family);
+		if (!loader) return Promise.resolve();
+		const loading = Promise.resolve().then(loader).then((icons) => MediaIconElement.register(family, icons)).finally(() => MediaIconElement.#loading.delete(family));
+		MediaIconElement.#loading.set(family, loading);
+		return loading;
 	}
-	handleActivate(event) {
-		Promise.resolve(this.activate(this.mediaState.value, event)).catch((error) => {});
+	static get observedAttributes() {
+		return ["name", "family"];
 	}
-	get hotkeyValue() {}
-	get $state() {
-		return this.core.state;
-	}
-	#disconnect;
-	#hotkeyRegistry;
-	#lastHotkeyShortcut;
-	#i18n;
 	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		if (this.hotkeyAction && !this.#hotkeyRegistry) this.#hotkeyRegistry = new AriaKeyShortcutsController(this, this.hotkeyAction, { value: () => this.hotkeyValue });
-		this.#disconnect = new AbortController();
-		const buttonProps = createButton({
-			onActivate: (event) => this.handleActivate(event),
-			isDisabled: () => this.getIsButtonDisabled()
-		});
-		applyElementProps(this, buttonProps, { signal: this.#disconnect.signal });
+		MediaIconElement.#instances.add(this);
+		this.#render();
 	}
 	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
+		MediaIconElement.#instances.delete(this);
 	}
-	getLabel() {
-		return this.core.state.current.label ? resolveText(this.core.state.current.label) : void 0;
+	attributeChangedCallback() {
+		this.#render();
 	}
-	getShortcut() {
-		return this.#hotkeyRegistry?.shortcut;
+	get #family() {
+		return this.getAttribute("family") || "default";
 	}
-	getResolvedLabel() {
-		const media = this.mediaState.value;
-		if (!media) return void 0;
-		this.core.setMedia(media);
-		const state = this.core.getState();
-		return translateText(this.core.getLabel(state), this.#i18n.value, getLabelParams(this.core, state));
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		this.core.setProps?.(this);
-	}
-	update(changed) {
-		super.update(changed);
-		const media = this.mediaState.value;
-		this.#syncHotkeyShortcut();
-		if (!media) return;
-		this.core.setMedia(media);
-		const state = this.core.getState();
-		const attrs = this.core.getAttrs?.(state) ?? {};
-		if (isText(attrs["aria-label"])) attrs["aria-label"] = translateText(attrs["aria-label"], this.#i18n.value, getLabelParams(this.core, state));
-		applyElementProps(this, {
-			...attrs,
-			"aria-keyshortcuts": this.#hotkeyRegistry?.aria,
-			...isHideable(state) && { hidden: state.hidden ? "" : void 0 }
-		});
-		applyStateDataAttrs(this, state, this.stateAttrMap);
-	}
-	#syncHotkeyShortcut() {
-		const shortcut = this.getShortcut();
-		if (shortcut === this.#lastHotkeyShortcut) return;
-		this.#lastHotkeyShortcut = shortcut;
-		this.dispatchEvent(new CustomEvent(HOTKEY_SHORTCUT_CHANGE_EVENT));
+	#render() {
+		if (!this.isConnected) return;
+		const name = this.getAttribute("name");
+		const family = this.#family;
+		const familyIcons = MediaIconElement.#families.get(family);
+		const svg = name ? familyIcons?.get(name) : void 0;
+		if (svg !== void 0) {
+			if (this.innerHTML !== svg) this.innerHTML = svg;
+			return;
+		}
+		this.replaceChildren();
+		if (familyIcons || !name || !MediaIconElement.#loaders.has(family)) return;
+		MediaIconElement.load(family).then(() => {
+			if (this.isConnected && this.getAttribute("name") === name && this.#family === family) this.#render();
+		}, () => {});
 	}
 };
-function isHideable(state) {
-	return isObject(state) && isBoolean(state.hidden);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/icons/element/register/index.js
+function registerIcons(family, icons) {
+	const customElementRegistry = globalThis.customElements;
+	const registeredElement = customElementRegistry?.get("media-icon");
+	if (registeredElement && !supportsIconRegistration(registeredElement)) throw new Error("The registered <media-icon> element does not support icon registration.");
+	(registeredElement ?? MediaIconElement).register(family, icons);
+	if (customElementRegistry && globalThis.HTMLElement && !registeredElement) customElementRegistry.define("media-icon", MediaIconElement);
+}
+function supportsIconRegistration(element) {
+	return "register" in element && isFunction(element.register);
 }
 //#endregion
+//#region node_modules/@videojs/html/dist/default/player/popup-group-context.js
+var popupGroupContext = n(Symbol.for("@videojs/popup-group"));
+//#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/airplay.js
-var prefix$13 = "airplay.";
+var prefix$11 = "airplay.";
 var startText$1 = {
-	key: `${prefix$13}start`,
+	key: `${prefix$11}start`,
 	text: "Start AirPlay"
 };
 var stopText$1 = {
-	key: `${prefix$13}stop`,
+	key: `${prefix$11}stop`,
 	text: "Stop AirPlay"
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/cast.js
-var prefix$12 = "cast.";
+var prefix$10 = "cast.";
 var startText = {
-	key: `${prefix$12}start`,
+	key: `${prefix$10}start`,
 	text: "Start casting"
 };
 var stopText = {
-	key: `${prefix$12}stop`,
+	key: `${prefix$10}stop`,
 	text: "Stop casting"
 };
 var connectingText = {
-	key: `${prefix$12}connecting`,
+	key: `${prefix$10}connecting`,
 	text: "Connecting"
 };
 //#endregion
@@ -12190,6 +12896,7 @@ var DialogCore = class {
 	#input = null;
 	#titleId = void 0;
 	#descriptionId = void 0;
+	#documentModal = true;
 	constructor(role = "dialog") {
 		this.#role = role;
 	}
@@ -12202,6 +12909,9 @@ var DialogCore = class {
 	}
 	setDescriptionId(id) {
 		this.#descriptionId = id;
+	}
+	setDocumentModal(documentModal) {
+		this.#documentModal = documentModal;
 	}
 	getState() {
 		const input = this.#input;
@@ -12223,7 +12933,7 @@ var DialogCore = class {
 	getPopupAttrs(state) {
 		return {
 			role: this.#role,
-			"aria-modal": "true",
+			"aria-modal": this.#documentModal ? "true" : void 0,
 			"aria-labelledby": state.titleId,
 			"aria-describedby": state.descriptionId
 		};
@@ -12245,47 +12955,41 @@ var DialogDataAttrs = {
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/menu.js
-var prefix$11 = "menu.";
-var settingsText = {
-	key: `${prefix$11}settings`,
-	text: "Settings"
-};
+var prefix$9 = "menu.";
+`${prefix$9}`;
 var qualityText = {
-	key: `${prefix$11}quality`,
+	key: `${prefix$9}quality`,
 	text: "Quality"
 };
 var audioText = {
-	key: `${prefix$11}audio`,
+	key: `${prefix$9}audio`,
 	text: "Audio"
 };
-`${prefix$11}`;
-var speedText = {
-	key: `${prefix$11}speed`,
-	text: "Speed"
-};
+`${prefix$9}`;
+`${prefix$9}`;
 var captionsText = {
-	key: `${prefix$11}captions`,
+	key: `${prefix$9}captions`,
 	text: "Captions"
 };
 var playbackRateText = {
-	key: `${prefix$11}playbackRate`,
+	key: `${prefix$9}playbackRate`,
 	text: "Playback rate"
 };
-`${prefix$11}`;
+`${prefix$9}`;
 var offText = {
-	key: `${prefix$11}off`,
+	key: `${prefix$9}off`,
 	text: "Off"
 };
 var autoText = {
-	key: `${prefix$11}auto`,
+	key: `${prefix$9}auto`,
 	text: "Auto"
 };
 var autoWithLabelText = {
-	key: `${prefix$11}autoWithLabel`,
+	key: `${prefix$9}autoWithLabel`,
 	text: "Auto ({label})"
 };
 var subtitlesText = {
-	key: `${prefix$11}subtitles`,
+	key: `${prefix$9}subtitles`,
 	text: "Subtitles"
 };
 //#endregion
@@ -12411,13 +13115,13 @@ var BufferingIndicatorCore = class BufferingIndicatorCore {
 var BufferingIndicatorDataAttrs = { visible: "data-visible" };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/captions.js
-var prefix$10 = "captions.";
+var prefix$8 = "captions.";
 var enableText = {
-	key: `${prefix$10}enable`,
+	key: `${prefix$8}enable`,
 	text: "Enable captions"
 };
 var disableText = {
-	key: `${prefix$10}disable`,
+	key: `${prefix$8}disable`,
 	text: "Disable captions"
 };
 //#endregion
@@ -12675,15 +13379,27 @@ var ContainerCore = class {
 var ContainerDataAttrs = { controlsVisible: "data-controls-visible" };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/controls/core.js
-var ControlsCore = class {
+var ControlsCore = class ControlsCore {
+	static defaultProps = { visibility: "auto" };
+	#props = { ...ControlsCore.defaultProps };
 	#media = null;
+	constructor(props) {
+		if (props) this.setProps(props);
+	}
+	setProps(props) {
+		this.#props = defaults(props, ControlsCore.defaultProps);
+	}
 	setMedia(media) {
 		this.#media = media;
 	}
 	getState() {
 		const media = this.#media;
+		if (!media) return this.#props.visibility === "always" ? {
+			visible: true,
+			userActive: true
+		} : null;
 		return {
-			visible: media.controlsVisible,
+			visible: this.#props.visibility === "always" || media.controlsVisible,
 			userActive: media.userActive
 		};
 	}
@@ -12704,52 +13420,52 @@ var ErrorDialogCore = class extends AlertDialogCore {
 var ErrorDialogDataAttrs = { ...DialogDataAttrs };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/common.js
-var prefix$9 = "common.";
+var prefix$7 = "common.";
 var emptyText = {
-	key: `${prefix$9}empty`,
+	key: `${prefix$7}empty`,
 	text: ""
 };
 var okText = {
-	key: `${prefix$9}ok`,
+	key: `${prefix$7}ok`,
 	text: "OK"
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/errors.js
-var prefix$8 = "errors.";
+var prefix$6 = "errors.";
 var abortedText = {
-	key: `${prefix$8}aborted`,
+	key: `${prefix$6}aborted`,
 	text: "You stopped media playback before it finished."
 };
 var networkText = {
-	key: `${prefix$8}network`,
+	key: `${prefix$6}network`,
 	text: "This media could not be loaded due to a network or server issue."
 };
 var decodeText = {
-	key: `${prefix$8}decode`,
+	key: `${prefix$6}decode`,
 	text: "This media could not be played. It may be corrupted, or your browser may not support its format."
 };
 var sourceText = {
-	key: `${prefix$8}source`,
+	key: `${prefix$6}source`,
 	text: "This media could not be loaded. It may be unavailable, or your browser may not support its format."
 };
 var encryptedText = {
-	key: `${prefix$8}encrypted`,
+	key: `${prefix$6}encrypted`,
 	text: "This media could not be played because it could not be decrypted."
 };
 var unplayableText = {
-	key: `${prefix$8}unplayable`,
+	key: `${prefix$6}unplayable`,
 	text: "This media is unsupported by the player."
 };
 var titleText = {
-	key: `${prefix$8}title`,
+	key: `${prefix$6}title`,
 	text: "Something went wrong."
 };
 var unexpectedText = {
-	key: `${prefix$8}unexpected`,
+	key: `${prefix$6}unexpected`,
 	text: "An unexpected error occurred."
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/error-dialog/error-dialog-i18n.js
+//#region node_modules/@videojs/core/dist/default/core/ui/error-dialog/i18n.js
 var SVTA_UNSUPPORTED_PLAYBACK_FEATURE = 99001;
 var MEDIA_ERROR_TRANSLATIONS = {
 	[MediaError.MEDIA_ERR_ABORTED]: abortedText,
@@ -12792,13 +13508,13 @@ function resolveErrorDialogDescription(error, cachedMessage) {
 }
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/fullscreen.js
-var prefix$7 = "fullscreen.";
+var prefix$5 = "fullscreen.";
 var enterText$1 = {
-	key: `${prefix$7}enter`,
+	key: `${prefix$5}enter`,
 	text: "Enter fullscreen"
 };
 var exitText$1 = {
-	key: `${prefix$7}exit`,
+	key: `${prefix$5}exit`,
 	text: "Exit fullscreen"
 };
 //#endregion
@@ -12866,67 +13582,67 @@ var FullscreenButtonDataAttrs = {
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/status.js
-var prefix$6 = "status.";
+var prefix$4 = "status.";
 var captionsOnText = {
-	key: `${prefix$6}captionsOn`,
+	key: `${prefix$4}captionsOn`,
 	text: "Captions on"
 };
 var captionsOffText = {
-	key: `${prefix$6}captionsOff`,
+	key: `${prefix$4}captionsOff`,
 	text: "Captions off"
 };
 var pausedText = {
-	key: `${prefix$6}paused`,
+	key: `${prefix$4}paused`,
 	text: "Paused"
 };
-var playingText$1 = {
-	key: `${prefix$6}playing`,
+var playingText = {
+	key: `${prefix$4}playing`,
 	text: "Playing"
 };
 var fullscreenText = {
-	key: `${prefix$6}fullscreen`,
+	key: `${prefix$4}fullscreen`,
 	text: "Fullscreen"
 };
 var pipText = {
-	key: `${prefix$6}pip`,
+	key: `${prefix$4}pip`,
 	text: "Picture in picture"
 };
 var exitPipText = {
-	key: `${prefix$6}exitPip`,
+	key: `${prefix$4}exitPip`,
 	text: "Exit picture in picture"
 };
 var seekedToText = {
-	key: `${prefix$6}seekedTo`,
+	key: `${prefix$4}seekedTo`,
 	text: "Seeked to {time}"
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/volume.js
-var prefix$5 = "volume.";
+var prefix$3 = "volume.";
 var mutedValueText = {
-	key: `${prefix$5}mutedValue`,
+	key: `${prefix$3}mutedValue`,
 	text: "{percent}, muted"
 };
 var mutedText = {
-	key: `${prefix$5}muted`,
+	key: `${prefix$3}muted`,
 	text: "Muted"
 };
 var labelText$1 = {
-	key: `${prefix$5}label`,
+	key: `${prefix$3}label`,
 	text: "Volume"
 };
 var valueText = {
-	key: `${prefix$5}value`,
+	key: `${prefix$3}value`,
 	text: "Volume {value}"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/indicator/indicator-labels.js
+//#region node_modules/@videojs/core/dist/default/core/ui/indicator/labels.js
 var DEFAULT_INPUT_INDICATOR_LABELS = {
 	muted: translateText(mutedText),
 	volume: translateText(labelText$1),
 	captionsOn: translateText(captionsOnText),
 	captionsOff: translateText(captionsOffText),
 	paused: translateText(pausedText),
-	playing: translateText(playingText$1),
+	playing: translateText(playingText),
 	fullscreen: translateText(fullscreenText),
 	exitFullscreen: translateText(exitText$1),
 	pictureInPicture: translateText(pipText),
@@ -12939,7 +13655,7 @@ function createInputIndicatorLabels(translator) {
 		captionsOn: translator(captionsOnText),
 		captionsOff: translator(captionsOffText),
 		paused: translator(pausedText),
-		playing: translator(playingText$1),
+		playing: translator(playingText),
 		fullscreen: translator(fullscreenText),
 		exitFullscreen: translator(exitText$1),
 		pictureInPicture: translator(pipText),
@@ -12947,109 +13663,25 @@ function createInputIndicatorLabels(translator) {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/input-action/input-action.js
+//#region node_modules/@videojs/core/dist/default/core/ui/input-action.js
 function isInputActionIncluded(action, actions) {
 	if (!action) return false;
 	return !actions || actions.includes(action);
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/i18n/text/live.js
-var prefix$4 = "live.";
-var playingText = {
-	key: `${prefix$4}playing`,
-	text: "Playing live"
-};
-var seekToEdgeText = {
-	key: `${prefix$4}seekToEdge`,
-	text: "Seek to live edge"
-};
-var badgeText = {
-	key: `${prefix$4}badge`,
-	text: "Live"
-};
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/live-button/core.js
-var LIVE_EDGE_OFFSET = 10;
-var LIVE_EDGE_TOLERANCE = 5;
-var LiveButtonCore = class LiveButtonCore {
-	static defaultText = badgeText;
-	static defaultProps = {
-		label: "",
-		disabled: false
-	};
-	state = createState({
-		live: false,
-		liveEdge: false,
-		label: ""
-	});
-	#props = { ...LiveButtonCore.defaultProps };
-	#media = null;
-	constructor(props) {
-		if (props) this.setProps(props);
-	}
-	setProps(props) {
-		this.#props = defaults(props, LiveButtonCore.defaultProps);
-	}
-	getLabel(state) {
-		const label = resolveLabel(this.#props.label, state);
-		if (label) return label;
-		if (state.liveEdge) return playingText;
-		return seekToEdgeText;
-	}
-	getAttrs(state) {
-		const inactive = this.#props.disabled || state.liveEdge;
-		return {
-			"aria-label": this.getLabel(state),
-			"aria-disabled": inactive ? "true" : void 0
-		};
-	}
-	setMedia(media) {
-		this.#media = media;
-	}
-	getState() {
-		const media = this.#media;
-		const live = isLiveMedia(media);
-		const liveEdge = live && this.#isAtLiveEdge(media);
-		this.state.patch({
-			live,
-			liveEdge
-		});
-		this.state.patch({ label: resolveText(this.getLabel(this.state.current)) });
-		return this.state.current;
-	}
-	async seekToLive(media) {
-		if (this.#props.disabled) return;
-		if (!isLiveMedia(media)) return;
-		if (this.#isAtLiveEdge(media)) return;
-		const target = liveEdgeTarget(media);
-		if (target == null) return;
-		await media.seek(target);
-	}
-	#isAtLiveEdge(media) {
-		const { currentTime, liveEdgeStart } = media;
-		if (Number.isFinite(liveEdgeStart)) return currentTime >= liveEdgeStart - LIVE_EDGE_TOLERANCE;
-		const target = liveEdgeTarget(media);
-		if (target == null) return false;
-		return currentTime >= target - LIVE_EDGE_OFFSET;
-	}
-};
-function isLiveMedia(media) {
-	return !Number.isNaN(media.targetLiveWindow);
-}
-function liveEdgeTarget(media) {
-	const { seekable } = media;
-	if (seekable.length === 0) return null;
-	const end = seekable[seekable.length - 1][1];
-	return Number.isFinite(end) ? end : null;
-}
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/live-button/data.js
-var LiveButtonDataAttrs = {
-	live: "data-live",
-	liveEdge: "data-live-edge"
-};
-//#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/menu/core.js
+function resolveMenuOptionState(states) {
+	const options = [...states];
+	if (options.length === 0) return null;
+	const visible = options.filter((state) => !state.hidden);
+	const availability = visible.filter((state) => state.availability === "available").length > 0 ? "available" : options.every((state) => state.availability === "unsupported") ? "unsupported" : "unavailable";
+	return {
+		value: options.length === 1 ? options[0].value : "",
+		disabled: visible.length === 0 || visible.every((state) => state.disabled),
+		hidden: visible.length === 0,
+		availability
+	};
+}
 var MenuCore = class MenuCore {
 	static defaultProps = {
 		side: "bottom",
@@ -13105,25 +13737,25 @@ var MenuCore = class MenuCore {
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/buttons.js
-var prefix$3 = "buttons.";
+var prefix$2 = "buttons.";
 var playText = {
-	key: `${prefix$3}play`,
+	key: `${prefix$2}play`,
 	text: "Play"
 };
 var pauseText = {
-	key: `${prefix$3}pause`,
+	key: `${prefix$2}pause`,
 	text: "Pause"
 };
 var replayText = {
-	key: `${prefix$3}replay`,
+	key: `${prefix$2}replay`,
 	text: "Replay"
 };
 var muteText = {
-	key: `${prefix$3}mute`,
+	key: `${prefix$2}mute`,
 	text: "Mute"
 };
 var unmuteText = {
-	key: `${prefix$3}unmute`,
+	key: `${prefix$2}unmute`,
 	text: "Unmute"
 };
 //#endregion
@@ -13195,13 +13827,13 @@ var MuteButtonDataAttrs = {
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/pip.js
-var prefix$2 = "pip.";
+var prefix$1 = "pip.";
 var enterText = {
-	key: `${prefix$2}enter`,
+	key: `${prefix$1}enter`,
 	text: "Enter picture-in-picture"
 };
 var exitText = {
-	key: `${prefix$2}exit`,
+	key: `${prefix$1}exit`,
 	text: "Exit picture-in-picture"
 };
 //#endregion
@@ -13244,11 +13876,12 @@ var PiPButtonCore = class PiPButtonCore {
 	getState() {
 		const media = this.#media;
 		const availability = media.pipAvailability;
+		const actionable = media.pip || availability === "available";
 		this.state.patch({
 			pip: media.pip,
 			availability,
-			disabled: this.#props.disabled || availability !== "available",
-			hidden: availability !== "available"
+			disabled: this.#props.disabled || !actionable,
+			hidden: !actionable
 		});
 		this.state.patch({ label: resolveText(this.getLabel(this.state.current)) });
 		return this.state.current;
@@ -13332,63 +13965,6 @@ var rateText = {
 	key: `playback.rate`,
 	text: "Playback rate {rate}"
 };
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/playback-rate-button/core.js
-var PlaybackRateButtonCore = class PlaybackRateButtonCore {
-	static defaultProps = {
-		label: "",
-		disabled: false,
-		menuTrigger: false
-	};
-	state = createState({
-		rate: 1,
-		label: ""
-	});
-	#props = { ...PlaybackRateButtonCore.defaultProps };
-	#media = null;
-	constructor(props) {
-		if (props) this.setProps(props);
-	}
-	setProps(props) {
-		this.#props = defaults(props, PlaybackRateButtonCore.defaultProps);
-	}
-	getLabel(state) {
-		const custom = resolveLabel(this.#props.label, state);
-		if (custom !== void 0) return custom;
-		return rateText;
-	}
-	getLabelParams(state) {
-		if (resolveLabel(this.#props.label, state) !== void 0) return void 0;
-		return { rate: state.rate };
-	}
-	getAttrs(state) {
-		return {
-			"aria-label": this.getLabel(state),
-			"aria-disabled": this.#props.disabled ? "true" : void 0
-		};
-	}
-	setMedia(media) {
-		this.#media = media;
-	}
-	getState() {
-		const media = this.#media;
-		this.state.patch({ rate: media.playbackRate });
-		this.state.patch({ label: resolveText(this.getLabel(this.state.current)) });
-		return this.state.current;
-	}
-	cycle(media) {
-		if (this.#props.disabled) return;
-		if (this.#props.menuTrigger) return;
-		const { playbackRates, playbackRate } = media;
-		if (playbackRates.length === 0) return;
-		const idx = playbackRates.indexOf(playbackRate);
-		const next = idx === -1 ? playbackRates.find((r) => r > playbackRate) ?? playbackRates[0] : playbackRates[(idx + 1) % playbackRates.length];
-		media.setPlaybackRate(next);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/playback-rate-button/data.js
-var PlaybackRateButtonDataAttrs = { rate: "data-rate" };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/playback-rate-radio-group/core.js
 function formatPlaybackRate(rate) {
@@ -13538,7 +14114,7 @@ var PopoverDataAttrs = {
 	...TransitionDataAttrs
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/popover/popup-host-attr.js
+//#region node_modules/@videojs/core/dist/default/core/ui/popover/host.js
 var POPUP_HOST_ATTR = "data-popup";
 var POPUP_HOST_SELECTOR = `[${POPUP_HOST_ATTR}]`;
 //#endregion
@@ -13739,77 +14315,6 @@ var QualityRadioGroupDataAttrs = {
 	availability: "data-availability"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/i18n/text/seek.js
-var prefix$1 = "seek.";
-var forwardText = {
-	key: `${prefix$1}forward`,
-	text: "Seek forward {seconds} seconds"
-};
-var backwardText = {
-	key: `${prefix$1}backward`,
-	text: "Seek backward {seconds} seconds"
-};
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/seek-button/core.js
-var SeekButtonCore = class SeekButtonCore {
-	static defaultProps = {
-		seconds: 30,
-		label: "",
-		disabled: false
-	};
-	state = createState({
-		seeking: false,
-		direction: "forward",
-		label: ""
-	});
-	#props = { ...SeekButtonCore.defaultProps };
-	#media = null;
-	constructor(props) {
-		if (props) this.setProps(props);
-	}
-	setProps(props) {
-		this.#props = defaults(props, SeekButtonCore.defaultProps);
-	}
-	getLabel(state) {
-		const custom = resolveLabel(this.#props.label, state);
-		if (custom !== void 0) return custom;
-		return state.direction === "backward" ? backwardText : forwardText;
-	}
-	getLabelParams(state) {
-		if (resolveLabel(this.#props.label, state) !== void 0) return void 0;
-		return { seconds: Math.abs(this.#props.seconds) };
-	}
-	getAttrs(state) {
-		return {
-			"aria-label": this.getLabel(state),
-			"aria-disabled": this.#props.disabled ? "true" : void 0
-		};
-	}
-	setMedia(media) {
-		this.#media = media;
-	}
-	getState() {
-		const media = this.#media;
-		const direction = this.#props.seconds < 0 ? "backward" : "forward";
-		this.state.patch({
-			seeking: media.seeking,
-			direction
-		});
-		this.state.patch({ label: resolveText(this.getLabel(this.state.current)) });
-		return this.state.current;
-	}
-	async seek(media) {
-		if (this.#props.disabled) return;
-		await media.seek(media.currentTime + this.#props.seconds);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/seek-button/data.js
-var SeekButtonDataAttrs = {
-	seeking: "data-seeking",
-	direction: "data-direction"
-};
-//#endregion
 //#region node_modules/@videojs/utils/dist/time/format.js
 var durationFormatters = new Map();
 function createDurationFormatter(style, hoursDisplay, locale) {
@@ -13924,7 +14429,7 @@ function formatTimeAsPhrase(seconds, options) {
 	return body;
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/seek-indicator/seek-indicator-status.js
+//#region node_modules/@videojs/core/dist/default/core/ui/seek-indicator/status.js
 function isSeekIndicatorAction(action) {
 	return action === "seekStep" || action === "seekToPercent";
 }
@@ -14137,7 +14642,7 @@ var SliderDataAttrs = {
 	disabled: "data-disabled"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/slider/segments-core.js
+//#region node_modules/@videojs/core/dist/default/core/ui/slider/segments.js
 var SliderSegmentsCore = class {
 	getGeometry(input) {
 		const { ranges, min, max, orientation } = input;
@@ -14183,7 +14688,7 @@ var SliderSegmentsCore = class {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/status-announcer/status-announcer-labels.js
+//#region node_modules/@videojs/core/dist/default/core/ui/status-announcer/labels.js
 var DEFAULT_STATUS_ANNOUNCER_LABELS = {
 	...DEFAULT_INPUT_INDICATOR_LABELS,
 	volumeWithValue: (value) => translateText(valueText, { value }),
@@ -14199,7 +14704,7 @@ function createStatusAnnouncerLabels(translator, locale = "en") {
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/volume-indicator/volume-indicator-status.js
+//#region node_modules/@videojs/core/dist/default/core/ui/volume-indicator/status.js
 function isVolumeIndicatorAction(action) {
 	return action === "toggleMuted" || action === "volumeStep";
 }
@@ -14247,7 +14752,7 @@ function deriveVolumeStatus(event, snapshot, labels = DEFAULT_INPUT_INDICATOR_LA
 	};
 }
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/status-announcer/status-announcer-status.js
+//#region node_modules/@videojs/core/dist/default/core/ui/status-announcer/status.js
 function deriveStatusAnnouncement(previous, snapshot, labels = DEFAULT_STATUS_ANNOUNCER_LABELS) {
 	const announcements = [];
 	if (hasChanged(previous.paused, snapshot.paused)) announcements.push(snapshot.paused ? labels.paused : labels.playing);
@@ -14366,7 +14871,7 @@ var StatusAnnouncerCore = class {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/status-indicator/status-indicator-status.js
+//#region node_modules/@videojs/core/dist/default/core/ui/status-indicator/status.js
 function deriveStatus(event, snapshot, labels = DEFAULT_INPUT_INDICATOR_LABELS) {
 	switch (event.action) {
 		case "togglePaused": {
@@ -14473,7 +14978,7 @@ var ThumbnailDataAttrs = {
 	hidden: "data-hidden"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/thumbnail/thumbnail-media-fragment.js
+//#region node_modules/@videojs/core/dist/default/core/ui/thumbnail/media-fragment.js
 function parseMediaFragment(text, baseURL) {
 	const parts = text.trim().split("#");
 	const rawURL = parts[0] ?? "";
@@ -14566,6 +15071,10 @@ var positionText = {
 	key: `${prefix}position`,
 	text: "{current} of {duration}"
 };
+var unknownText = {
+	key: `${prefix}unknown`,
+	text: "Media not loaded, unknown time."
+};
 //#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/time/core.js
 var TOGGLE_LABELS = {
@@ -14607,19 +15116,21 @@ var TimeCore = class TimeCore {
 	}
 	#getSeconds() {
 		const media = this.#media;
+		const duration = getTimeRangeEnd(media);
 		const { type } = this.#props;
 		switch (type) {
 			case "current": return media.currentTime;
-			case "duration": return media.duration;
-			case "remaining": return media.currentTime - media.duration;
+			case "duration": return duration;
+			case "remaining": return media.currentTime - duration;
 			default: return 0;
 		}
 	}
 	#getText() {
 		const media = this.#media;
 		const seconds = this.#getSeconds();
+		const duration = getTimeRangeEnd(media);
 		const options = this.#formatLocale === void 0 ? void 0 : { locale: this.#formatLocale };
-		return formatTime(Math.abs(seconds), media.duration, options);
+		return formatTime(Math.abs(seconds), duration, options);
 	}
 	#getPhrase() {
 		const { type } = this.#props;
@@ -14638,11 +15149,12 @@ var TimeCore = class TimeCore {
 	getLabel(state, type = this.#props.type) {
 		const custom = resolveLabel(this.#props.label, state);
 		if (custom !== void 0) return custom;
+		if (state.disabled || state.unavailable) return unknownText;
 		if (!this.#props.toggle) return DEFAULT_LABELS[this.#props.type];
 		return TOGGLE_LABELS[this.#getToggleType(type, state.type)];
 	}
 	getLabelParams(state) {
-		if (resolveLabel(this.#props.label, state) !== void 0 || !this.#props.toggle) return void 0;
+		if (resolveLabel(this.#props.label, state) !== void 0 || state.disabled || !this.#props.toggle) return void 0;
 		const options = this.#formatLocale === void 0 ? void 0 : { locale: this.#formatLocale };
 		const duration = formatTimeAsPhrase(Math.abs(state.seconds), options);
 		switch (state.type) {
@@ -14651,21 +15163,25 @@ var TimeCore = class TimeCore {
 			case "remaining": return { duration: `${duration} remaining` };
 		}
 	}
-	getDescription(type = this.#props.type) {
-		return this.#props.toggle ? TOGGLE_DESCRIPTIONS[type] : void 0;
+	getDescription(state, type = this.#props.type) {
+		return this.#props.toggle && !state.disabled ? TOGGLE_DESCRIPTIONS[type] : void 0;
 	}
 	getAttrs(state, type = this.#props.type) {
 		return {
 			"aria-label": this.getLabel(state, type),
-			"aria-description": this.getDescription(type),
+			"aria-description": this.getDescription(state, type),
+			"aria-disabled": this.#props.toggle && state.disabled ? "true" : void 0,
 			role: this.#props.toggle ? "button" : void 0,
-			tabIndex: this.#props.toggle ? 0 : void 0
+			tabIndex: this.#props.toggle ? state.disabled ? -1 : 0 : void 0
 		};
 	}
 	getState() {
 		const seconds = this.#getSeconds();
+		const unavailable = !hasTimeRange(this.#media);
 		return {
 			type: this.#props.type,
+			disabled: this.#props.toggle && unavailable,
+			unavailable: !this.#props.toggle && unavailable,
 			seconds,
 			negative: this.#props.type === "remaining" && seconds < 0,
 			text: this.#getText(),
@@ -14676,7 +15192,11 @@ var TimeCore = class TimeCore {
 };
 //#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/time/data.js
-var TimeDataAttrs = { type: "data-type" };
+var TimeDataAttrs = {
+	type: "data-type",
+	disabled: "data-disabled",
+	unavailable: "data-unavailable"
+};
 //#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/slider.js
 var seekText = {
@@ -14714,9 +15234,12 @@ var TimeSliderCore = class TimeSliderCore extends SliderCore {
 		this.#formatLocale = locale;
 	}
 	getState() {
-		const { duration, currentTime, seeking, buffered } = this.#media;
+		const media = this.#media;
+		const { currentTime, seeking, buffered } = media;
+		const duration = getTimeRangeEnd(media);
 		super.setProps({
 			...this.#props,
+			disabled: this.#props.disabled || !hasTimeRange(media),
 			min: 0,
 			max: duration
 		});
@@ -14740,6 +15263,7 @@ var TimeSliderCore = class TimeSliderCore extends SliderCore {
 		return this.#formatLocale === void 0 ? formatTimeAsPhrase(seconds) : formatTimeAsPhrase(seconds, { locale: this.#formatLocale });
 	}
 	getValueText(state) {
+		if (state.duration <= 0) return unknownText;
 		return Number.isFinite(state.duration) ? positionText : this.getValueTextParams(state).current;
 	}
 	getValueTextParams(state) {
@@ -14778,7 +15302,7 @@ var TimeSliderDataAttrs = {
 	seeking: "data-seeking"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/time-slider-chapters/core.js
+//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/chapters/core.js
 var cueKeys = new WeakMap();
 var cueKey = 0;
 function getCueKey(cue) {
@@ -14873,13 +15397,13 @@ var TimeSliderChaptersCore = class {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/time-slider-chapters/data.js
+//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/chapters/data.js
 var TimeSliderChapterDataAttrs = {
 	active: "data-active",
 	highlighted: "data-highlighted"
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/time-slider-chapters/vars.js
+//#region node_modules/@videojs/core/dist/default/core/ui/time-slider/chapters/vars.js
 var TimeSliderChapterCSSVars = {
 	start: "--media-slider-chapter-start",
 	end: "--media-slider-chapter-end",
@@ -14938,7 +15462,7 @@ var TooltipDataAttrs = {
 	...TransitionDataAttrs
 };
 //#endregion
-//#region node_modules/@videojs/core/dist/default/core/ui/tooltip/group-core.js
+//#region node_modules/@videojs/core/dist/default/core/ui/tooltip/group.js
 var TooltipGroupCore = class TooltipGroupCore {
 	static defaultProps = {
 		delay: 600,
@@ -15001,7 +15525,6 @@ var VolumeIndicatorCore = class {
 	state = createState({ ...INITIAL_STATE });
 	#props = {};
 	#boundaryTimer = null;
-	#boundaryRestartTimer = null;
 	#close = new IndicatorCloseController(() => this.state.patch({
 		open: false,
 		level: null,
@@ -15030,7 +15553,7 @@ var VolumeIndicatorCore = class {
 			...this.#props.labels
 		}, prediction);
 		const boundary = getVolumeBoundary(event, prediction.snapshotVolume, prediction.nextVolume);
-		const repeatedBoundary = boundary !== null && current[boundary] === true;
+		const showBoundary = boundary !== null && !event.repeat;
 		if (!boundary) this.#clearBoundaryTimers();
 		this.state.patch({
 			open: true,
@@ -15038,11 +15561,10 @@ var VolumeIndicatorCore = class {
 			level: details.volumeLevel,
 			value: details.value,
 			fill: details.value,
-			min: boundary === "min" && !repeatedBoundary,
-			max: boundary === "max" && !repeatedBoundary
+			min: boundary && event.repeat ? current.min : showBoundary && boundary === "min",
+			max: boundary && event.repeat ? current.max : showBoundary && boundary === "max"
 		});
-		if (boundary) if (repeatedBoundary) this.#restartBoundary(boundary);
-		else this.#scheduleBoundaryClear();
+		if (showBoundary) this.#scheduleBoundaryClear();
 		this.#close.arm();
 		return true;
 	}
@@ -15056,31 +15578,13 @@ var VolumeIndicatorCore = class {
 			});
 		}, BOUNDARY_CLEAR_DELAY);
 	}
-	#restartBoundary(boundary) {
-		this.#clearBoundaryTimers();
-		this.state.patch({
-			min: false,
-			max: false
-		});
-		this.#boundaryRestartTimer = setTimeout(() => {
-			this.#boundaryRestartTimer = null;
-			this.state.patch({ [boundary]: true });
-			this.#scheduleBoundaryClear();
-		}, 0);
-	}
 	#clearBoundaryTimer() {
 		if (this.#boundaryTimer === null) return;
 		clearTimeout(this.#boundaryTimer);
 		this.#boundaryTimer = null;
 	}
-	#clearBoundaryRestartTimer() {
-		if (this.#boundaryRestartTimer === null) return;
-		clearTimeout(this.#boundaryRestartTimer);
-		this.#boundaryRestartTimer = null;
-	}
 	#clearBoundaryTimers() {
 		this.#clearBoundaryTimer();
-		this.#clearBoundaryRestartTimer();
 	}
 };
 function getVolumeBoundary(event, currentVolume, nextVolume) {
@@ -15101,6 +15605,34 @@ var VolumeIndicatorDataAttrs = {
 //#endregion
 //#region node_modules/@videojs/core/dist/default/core/ui/volume-indicator/vars.js
 var VolumeIndicatorCSSVars = { fill: "--media-volume-fill" };
+//#endregion
+//#region node_modules/@videojs/core/dist/default/core/ui/volume-popover/core.js
+var VolumePopoverCore = class extends PopoverCore {
+	static defaultProps = PopoverCore.defaultProps;
+	#media = null;
+	setMedia(media) {
+		this.#media = media;
+	}
+	getState() {
+		const availability = this.#media.volumeAvailability;
+		return {
+			...super.getState(),
+			availability,
+			hidden: availability !== "available"
+		};
+	}
+};
+//#endregion
+//#region node_modules/@videojs/core/dist/default/core/ui/volume-popover/data.js
+var VolumePopoverDataAttrs = {
+	open: "data-open",
+	side: "data-side",
+	align: "data-align",
+	transitionStarting: "data-starting-style",
+	transitionEnding: "data-ending-style",
+	availability: "data-availability",
+	hidden: "data-hidden"
+};
 //#endregion
 //#region node_modules/@videojs/utils/dist/percent/percent.js
 var formatters = new Map();
@@ -15139,6 +15671,7 @@ var VolumeSliderCore = class VolumeSliderCore extends SliderCore {
 	static defaultProps = {
 		...SliderCore.defaultProps,
 		label: "",
+		step: 5,
 		wheelStep: 5
 	};
 	#media = null;
@@ -15204,597 +15737,13 @@ var VolumeSliderDataAttrs = {
 	hidden: "data-hidden"
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/airplay-button/airplay-button-element.js
-var AirPlayButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.core = new AirPlayButtonCore();
-		this.stateAttrMap = AirPlayButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectRemotePlayback);
-	}
-	static {
-		this.tagName = "media-airplay-button";
-	}
-	activate(state) {
-		this.core.toggle(state);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/radio-group/context.js
-var radioGroupContext = n(Symbol("@videojs/radio-group"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/radio-group/radio-group-element.js
-var RadioGroupElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.value = "";
-		this.#provider = new i(this, { context: radioGroupContext });
-	}
-	static {
-		this.properties = { value: { type: String } };
-	}
-	#provider;
-	update(changed) {
-		super.update(changed);
-		this.#provider.setValue({
-			value: this.value,
-			onValueChange: (next) => {
-				this.value = next;
-				this.dispatchEvent(new CustomEvent("value-change", {
-					detail: { value: next },
-					bubbles: true
-				}));
-			}
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/context.js
-var MENU_CONTEXT_KEY = Symbol("@videojs/menu");
-var MENU_GROUP_CONTEXT_KEY = Symbol("@videojs/menu-group");
-var menuContext = n(MENU_CONTEXT_KEY);
-var menuGroupContext = n(MENU_GROUP_CONTEXT_KEY);
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-group-controller.js
-var MenuGroupController = class {
-	#host;
-	#provider;
-	#contextValue = { registerLabel: (id) => this.#registerLabel(id) };
-	#labelId;
-	#appliedLabelId;
-	constructor(host) {
-		this.#host = host;
-		this.#provider = new i(host, {
-			context: menuGroupContext,
-			initialValue: this.#contextValue
-		});
-	}
-	applyProps() {
-		const currentLabelledBy = this.#host.getAttribute("aria-labelledby") ?? void 0;
-		const hasExplicitLabelledBy = currentLabelledBy !== void 0 && currentLabelledBy !== this.#appliedLabelId;
-		if (this.#host.hasAttribute("aria-label") || hasExplicitLabelledBy) {
-			if (this.#appliedLabelId && currentLabelledBy === this.#appliedLabelId) this.#host.removeAttribute("aria-labelledby");
-			this.#appliedLabelId = void 0;
-			applyElementProps(this.#host, { role: "group" });
-			return;
-		}
-		this.#appliedLabelId = this.#labelId;
-		applyElementProps(this.#host, {
-			role: "group",
-			"aria-labelledby": this.#labelId
-		});
-	}
-	#registerLabel(id) {
-		this.#labelId = id;
-		this.#provider.setValue(this.#contextValue);
-		this.#host.requestUpdate();
-		return () => {
-			if (this.#labelId !== id) return;
-			this.#labelId = void 0;
-			this.#host.requestUpdate();
-		};
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-radio-item-element.js
-var MenuRadioItemElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.value = "";
-		this.disabled = false;
-		this.#menuCtx = new s$1(this, {
-			context: menuContext,
-			subscribe: true
-		});
-		this.#groupCtx = new s$1(this, {
-			context: radioGroupContext,
-			subscribe: true
-		});
-		this.#disconnect = null;
-		this.#registered = false;
-		this.#cleanupRegistration = null;
-	}
-	static {
-		this.tagName = "media-menu-radio-item";
-	}
-	static {
-		this.properties = {
-			value: { type: String },
-			disabled: { type: Boolean }
-		};
-	}
-	#menuCtx;
-	#groupCtx;
-	#disconnect;
-	#registered;
-	#cleanupRegistration;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-		this.#registered = false;
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#cleanupRegistration?.();
-		this.#cleanupRegistration = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-		this.#registered = false;
-	}
-	update(_changed) {
-		super.update(_changed);
-		const menuCtx = this.#menuCtx.value;
-		const groupCtx = this.#groupCtx.value;
-		if (!menuCtx || !groupCtx || !this.#disconnect) return;
-		if (!this.#registered) {
-			this.#registered = true;
-			this.#cleanupRegistration = menuCtx.menu.registerItem(this);
-			applyElementProps(this, {
-				onClick: () => {
-					const currentMenuCtx = this.#menuCtx.value;
-					const currentGroupCtx = this.#groupCtx.value;
-					if (!currentMenuCtx || !currentGroupCtx || this.disabled) return;
-					currentGroupCtx.onValueChange(this.value);
-					completeMenuItemSelection(currentMenuCtx.menu);
-				},
-				onPointerenter: () => {
-					const currentMenuCtx = this.#menuCtx.value;
-					if (!this.disabled) currentMenuCtx?.menu.highlight(this, {
-						focus: false,
-						pointer: true
-					});
-				}
-			}, { signal: this.#disconnect.signal });
-		}
-		const checked = groupCtx.value === this.value;
-		applyElementProps(this, {
-			role: "menuitemradio",
-			"aria-checked": String(checked),
-			"aria-disabled": this.disabled ? "true" : void 0
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-radio-group-element.js
-var MenuRadioGroupElement = class extends RadioGroupElement {
-	static {
-		this.tagName = "media-menu-radio-group";
-	}
-	#group = new MenuGroupController(this);
-	#menu = new s$1(this, {
-		context: menuContext,
-		subscribe: true
-	});
-	#ariaLabel = null;
-	#triggerMenu = null;
-	#setTriggerState = null;
-	disconnectedCallback() {
-		this.#clearMenuTriggerState();
-		super.disconnectedCallback();
-	}
-	update(changed) {
-		super.update(changed);
-		this.#group.applyProps();
-	}
-	setItemLabel(item, label) {
-		const labelPart = item.querySelector("[data-part~=\"label\"]");
-		if (labelPart) labelPart.textContent = label;
-		else item.textContent = label;
-	}
-	applyDefaultAriaLabel(label) {
-		if (this.hasAttribute("aria-labelledby")) return;
-		const current = this.getAttribute("aria-label");
-		if (current !== null && current !== this.#ariaLabel) return;
-		this.#ariaLabel = label;
-		this.setAttribute("aria-label", label);
-	}
-	publishMenuTriggerState(disabled, availability) {
-		const context = this.#menu.value ?? null;
-		if (context?.menu !== this.#triggerMenu) {
-			this.#clearMenuTriggerState();
-			this.#triggerMenu = context?.menu ?? null;
-			this.#setTriggerState = context?.setTriggerState ?? null;
-		}
-		if (!this.#setTriggerState) return;
-		const selectedItem = findElementChild(this, (item) => item instanceof MenuRadioItemElement && item.value === this.value);
-		const hint = selectedItem?.querySelector("[data-part~=\"label\"]")?.textContent ?? selectedItem?.textContent?.trim() ?? "";
-		this.#setTriggerState({
-			hint,
-			disabled,
-			availability
-		});
-	}
-	#clearMenuTriggerState() {
-		this.#setTriggerState?.({
-			hint: "",
-			disabled: false
-		});
-		this.#triggerMenu = null;
-		this.#setTriggerState = null;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/i18n/cache-key.js
-function cacheKey(text, params) {
-	return JSON.stringify([text, params]);
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-item-indicator-element.js
-var MenuItemIndicatorElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.checked = false;
-		this.forceMount = false;
-	}
-	static {
-		this.tagName = "media-menu-item-indicator";
-	}
-	static {
-		this.properties = {
-			checked: { type: Boolean },
-			forceMount: {
-				type: Boolean,
-				attribute: "force-mount"
-			}
-		};
-	}
-	update(_changed) {
-		super.update(_changed);
-		const hidden = !this.checked && !this.forceMount;
-		applyElementProps(this, {
-			"aria-hidden": "true",
-			hidden
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/radio-options/radio-options-controller.js
-var RadioOptionsController = class {
-	#host;
-	#config;
-	#contentKey = "";
-	#translator = null;
-	#disconnect = null;
-	constructor(host, config) {
-		this.#host = host;
-		this.#config = config;
-		host.addController(this);
-	}
-	hostConnected() {
-		this.#disconnect = new AbortController();
-		this.#host.addEventListener("value-change", this.#handleValueChange, { signal: this.#disconnect.signal });
-	}
-	hostDisconnected() {
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	hostDestroyed() {
-		this.hostDisconnected();
-	}
-	sync(state, translator, locale) {
-		this.#host.value = state.value;
-		applyElementProps(this.#host, {
-			"aria-disabled": state.disabled ? "true" : void 0,
-			hidden: state.hidden ? "" : void 0
-		});
-		const template = getTemplateElement(this.#host);
-		const templateRoot = template ? getTemplateRoot(template) : null;
-		const itemRoot = templateRoot?.localName === MenuRadioItemElement.tagName ? templateRoot : null;
-		const contentKey = `${state.options.map((option) => `${option.value}:${cacheKey(option.label, option.labelParams)}:${this.#config.getOptionCacheKey?.(option) ?? ""}`).join("|")}::${locale}::${template?.innerHTML ?? ""}`;
-		if (contentKey !== this.#contentKey || translator !== this.#translator) {
-			this.#contentKey = contentKey;
-			this.#translator = translator;
-			for (const child of [...this.#host.children]) {
-				if (child === template) continue;
-				child.remove();
-			}
-			const items = state.options.map((option) => {
-				const item = itemRoot ? cloneTemplateRoot(itemRoot, this.#host.ownerDocument) : this.#host.ownerDocument.createElement(MenuRadioItemElement.tagName);
-				item.value = option.value;
-				this.#config.setItemAttributes?.(item, option);
-				const label = translateText(option.label, translator, option.labelParams);
-				if (this.#config.renderItem) this.#config.renderItem(item, label, option);
-				else this.#setItemLabel(item, label);
-				return item;
-			});
-			this.#host.append(...items);
-		}
-		const optionsByValue = new Map(state.options.map((option) => [option.value, option]));
-		for (const item of this.#host.querySelectorAll(MenuRadioItemElement.tagName)) {
-			const checked = item.value === state.value;
-			const option = optionsByValue.get(item.value);
-			item.disabled = state.disabled || option?.disabled === true;
-			for (const indicator of item.querySelectorAll(MenuItemIndicatorElement.tagName)) indicator.checked = checked;
-		}
-	}
-	#handleValueChange = (event) => {
-		if (event.target !== this.#host) return;
-		const { value } = event.detail;
-		this.#config.onValueChange(value);
-	};
-	#setItemLabel(item, label) {
-		const labelPart = item.querySelector("[data-part~=\"label\"]");
-		if (labelPart) labelPart.textContent = label;
-		else item.textContent = label;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/audio-track-radio-group/audio-track-radio-group-element.js
-var AudioTrackRadioGroupElement = class extends MenuRadioGroupElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.label = "";
-		this.formatTrack = AudioTrackRadioGroupCore.defaultProps.formatTrack;
-		this.#core = new AudioTrackRadioGroupCore();
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#mediaState = new PlayerController(this, playerContext, selectAudioTrack);
-		this.#options = new RadioOptionsController(this, {
-			setItemAttributes: (item, option) => item.setAttribute("data-track", option.value),
-			onValueChange: (value) => {
-				const media = this.#mediaState.value;
-				if (media) this.#core.selectValue(media, value);
-			}
-		});
-	}
-	static {
-		this.tagName = "media-audio-track-radio-group";
-	}
-	static {
-		this.properties = {
-			...MenuRadioGroupElement.properties,
-			disabled: { type: Boolean },
-			label: { type: String }
-		};
-	}
-	#core;
-	#i18n;
-	#mediaState;
-	#options;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-	}
-	update(changed) {
-		const media = this.#mediaState.value;
-		let state = null;
-		if (media) {
-			this.#core.setProps({
-				formatTrack: this.formatTrack,
-				disabled: this.disabled,
-				label: this.label
-			});
-			this.#core.setMedia(media);
-			state = this.#core.getState();
-			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
-			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
-			this.publishMenuTriggerState(state.disabled, state.availability);
-		}
-		super.update(changed);
-		if (state) applyStateDataAttrs(this, state, AudioTrackRadioGroupDataAttrs);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/buffering-indicator/buffering-indicator-element.js
-var BufferingIndicatorElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.delay = BufferingIndicatorCore.defaultProps.delay;
-		this.#core = new BufferingIndicatorCore();
-		this.#state = new PlayerController(this, playerContext, selectPlayback);
-		this.#disconnect = null;
-	}
-	static {
-		this.tagName = "media-buffering-indicator";
-	}
-	static {
-		this.properties = { delay: { type: Number } };
-	}
-	#core;
-	#state;
-	#disconnect;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#disconnect = new AbortController();
-		this.#core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		this.#core.setProps(this);
-	}
-	update(changed) {
-		super.update(changed);
-		const media = this.#state.value;
-		if (!media) return;
-		this.#core.update(media);
-		applyStateDataAttrs(this, this.#core.state.current, BufferingIndicatorDataAttrs);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/command-for.js
-function toggleCommandTarget(host, commandfor) {
-	const root = host.getRootNode();
-	const target = ("getElementById" in root ? root.getElementById(commandfor) : null) ?? root.querySelector(`#${CSS.escape(commandfor)}`);
-	if (!target || !("open" in target)) return;
-	const popup = target;
-	popup.open = !popup.open;
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/captions-button/captions-button-element.js
-function getCaptionTrackCount(state) {
-	return state.textTrackList.filter(isCaptionOrSubtitleTrack).length;
-}
-var CaptionsButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.commandfor = void 0;
-		this.menuFor = void 0;
-		this.#defaultCommandfor = void 0;
-		this.core = new CaptionsButtonCore();
-		this.stateAttrMap = CaptionsButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectTextTrack);
-		this.hotkeyAction = "toggleSubtitles";
-	}
-	static {
-		this.tagName = "media-captions-button";
-	}
-	static {
-		this.properties = {
-			label: { type: String },
-			disabled: { type: Boolean },
-			commandfor: { type: String },
-			menuFor: {
-				type: String,
-				attribute: "menu-for"
-			}
-		};
-	}
-	#defaultCommandfor;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.commandfor && this.commandfor !== this.menuFor) this.#defaultCommandfor = this.commandfor;
-	}
-	activate(state, event) {
-		if (this.menuFor && getCaptionTrackCount(state) > 1) {
-			if (event instanceof KeyboardEvent) toggleCommandTarget(this, this.menuFor);
-			return;
-		}
-		this.core.toggle(state);
-	}
-	getIsButtonDisabled() {
-		const media = this.mediaState.value;
-		if (super.getIsButtonDisabled()) return true;
-		if (media && getCaptionTrackCount(media) === 0) return true;
-		return false;
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		if (changed.has("commandfor") && this.commandfor !== this.menuFor) this.#defaultCommandfor = this.commandfor;
-		if (changed.has("commandfor") || changed.has("menuFor")) this.#syncCommandFor();
-	}
-	update(changed) {
-		super.update(changed);
-		const media = this.mediaState.value;
-		if (!media) return;
-		this.#syncCommandFor(media);
-		if (this.menuFor && getCaptionTrackCount(media) > 1) applyElementProps(this, { "aria-disabled": this.getIsButtonDisabled() ? "true" : void 0 });
-	}
-	#syncCommandFor(media) {
-		const state = media ?? this.mediaState.value;
-		const target = state && this.menuFor && getCaptionTrackCount(state) > 1 ? this.menuFor : this.#defaultCommandfor;
-		if (target) this.setAttribute("commandfor", target);
-		else this.removeAttribute("commandfor");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/captions-radio-group/captions-radio-group-element.js
-var CaptionsRadioGroupElement = class extends MenuRadioGroupElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.label = "";
-		this.formatTrack = CaptionsRadioGroupCore.defaultProps.formatTrack;
-		this.#core = new CaptionsRadioGroupCore();
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#mediaState = new PlayerController(this, playerContext, selectTextTrack);
-		this.#options = new RadioOptionsController(this, {
-			setItemAttributes: (item, option) => item.setAttribute("data-track", option.value),
-			onValueChange: (value) => {
-				const media = this.#mediaState.value;
-				if (media) this.#core.selectValue(media, value);
-			}
-		});
-	}
-	static {
-		this.tagName = "media-captions-radio-group";
-	}
-	static {
-		this.properties = {
-			...MenuRadioGroupElement.properties,
-			disabled: { type: Boolean },
-			label: { type: String }
-		};
-	}
-	#core;
-	#i18n;
-	#mediaState;
-	#options;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-	}
-	update(changed) {
-		const media = this.#mediaState.value;
-		let state = null;
-		if (media) {
-			this.#core.setProps({
-				formatTrack: this.formatTrack,
-				disabled: this.disabled,
-				label: this.label
-			});
-			this.#core.setMedia(media);
-			state = this.#core.getState();
-			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
-			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
-			this.publishMenuTriggerState(state.disabled, state.availability);
-		}
-		super.update(changed);
-		if (state) applyStateDataAttrs(this, state, CaptionsRadioGroupDataAttrs);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/cast-button/cast-button-element.js
-var CastButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.core = new CastButtonCore();
-		this.stateAttrMap = CastButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectRemotePlayback);
-	}
-	static {
-		this.tagName = "media-cast-button";
-	}
-	activate(state) {
-		return this.core.toggle(state);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/player/popup-group-context.js
-var popupGroupContext = n(Symbol.for("@videojs/popup-group"));
-//#endregion
 //#region node_modules/@videojs/core/dist/default/i18n/text/container.js
 var labelText = {
 	key: `container.label`,
 	text: "Media player"
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/container/container-element.js
+//#region node_modules/@videojs/html/dist/default/ui/container/element.js
 var ContainerElement = class extends UIElement {
 	static {
 		this.tagName = "media-container";
@@ -15863,196 +15812,682 @@ var ContainerElement = class extends UIElement {
 	};
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/fullscreen-button/fullscreen-button-element.js
-var FullscreenButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.core = new FullscreenButtonCore();
-		this.stateAttrMap = FullscreenButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectFullscreen);
-		this.hotkeyAction = "toggleFullscreen";
-	}
-	static {
-		this.tagName = "media-fullscreen-button";
-	}
-	activate(state) {
-		return this.core.toggle(state);
-	}
-};
+//#region node_modules/@videojs/html/dist/default/define/ui/container.js
+safeDefine(ContainerElement);
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/gesture/gesture-element.js
-var GestureElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.type = "";
-		this.action = "";
-		this.value = void 0;
-		this.pointer = void 0;
-		this.region = void 0;
-		this.disabled = false;
-		this.#player = new PlayerController(this, playerContext);
-		this.#container = new s$1(this, {
-			context: containerContext,
-			callback: () => this.requestUpdate(),
-			subscribe: true
-		});
-		this.#cleanup = null;
-	}
+//#region node_modules/@videojs/html/dist/default/ui/poster/element.js
+var SHADOW_CSS$1 = `\
+:host {
+  display: block;
+}
+img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: var(--media-object-fit, contain);
+  object-position: var(--media-object-position, center);
+}
+img:not([src]) {
+  visibility: hidden;
+}`;
+function hasSource(img) {
+	if (img.hasAttribute("src") || img.hasAttribute("srcset")) return true;
+	const parent = img.parentElement;
+	return parent?.localName === "picture" && parent.querySelector("source") !== null;
+}
+function hasOwnSource(img) {
+	return !!img.getAttribute("src") || img.hasAttribute("srcset");
+}
+function createFallbackImage$1() {
+	const img = document.createElement("img");
+	img.alt = "";
+	img.setAttribute("part", "image");
+	img.setAttribute("decoding", "async");
+	return img;
+}
+var PosterElement = class extends UIElement {
 	static {
-		this.tagName = "media-gesture";
+		this.tagName = "media-poster";
 	}
-	static {
-		this.properties = {
-			type: { type: String },
-			action: { type: String },
-			value: { type: Number },
-			pointer: { type: String },
-			region: { type: String },
-			disabled: { type: Boolean }
-		};
+	#core = new PosterCore();
+	#shadow = this.attachShadow({ mode: "open" });
+	#fallback = createFallbackImage$1();
+	#children = new MutationObserver(() => this.requestUpdate());
+	#playback = new PlayerController(this, playerContext, selectPlayback);
+	#metadata = new PlayerController(this, playerContext, selectMetadata);
+	#image = null;
+	#owned = false;
+	#imageLoadState = "pending";
+	#imageEvents = null;
+	#disconnect = null;
+	constructor() {
+		super();
+		const style = document.createElement("style");
+		style.textContent = SHADOW_CSS$1;
+		this.#shadow.append(style, document.createElement("slot"), this.#fallback);
 	}
-	#player;
-	#container;
-	#cleanup;
 	connectedCallback() {
 		super.connectedCallback();
-		this.style.display = "none";
-		this.#register();
+		if (this.destroyed) return;
+		this.#disconnect = new AbortController();
+		const { signal } = this.#disconnect;
+		this.addEventListener("slotchange", () => this.requestUpdate(), { signal });
+		this.#children.observe(this, {
+			childList: true,
+			subtree: true
+		});
 	}
 	disconnectedCallback() {
 		super.disconnectedCallback();
-		this.#unregister();
+		this.#adopt(null);
+		this.#children.disconnect();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	get #loadState() {
+		if (!this.#image || !hasSource(this.#image)) return "none";
+		return this.#imageLoadState === "pending" ? "loading" : this.#imageLoadState;
 	}
 	update(changed) {
 		super.update(changed);
-		if (this.isConnected) {
-			this.#unregister();
-			this.#register();
+		const playback = this.#playback.value;
+		if (!playback) return;
+		this.#core.setMedia({
+			started: playback.started,
+			poster: this.#metadata.value?.poster ?? ""
+		});
+		const { src } = this.#core.getState();
+		this.#adopt(findComposedElement(this, isHTMLImageElement) ?? this.#fallback);
+		this.#applySource(src);
+		this.#core.setImageLoadState(this.#loadState);
+		applyStateDataAttrs(this, this.#core.getState(), PosterDataAttrs);
+	}
+	#adopt(next) {
+		if (next === this.#image) return;
+		if (this.#owned) this.#image?.removeAttribute("src");
+		this.#imageEvents?.abort();
+		this.#imageEvents = null;
+		this.#image = next;
+		this.#owned = next !== null && !hasSource(next);
+		this.#imageLoadState = "pending";
+		if (next === this.#fallback) this.#shadow.append(this.#fallback);
+		else if (next) this.#fallback.remove();
+		if (!next) return;
+		if (next.naturalWidth > 0) this.#imageLoadState = "loaded";
+		else if (next.complete && hasOwnSource(next)) this.#imageLoadState = "error";
+		this.#imageEvents = new AbortController();
+		const { signal } = this.#imageEvents;
+		const settle = (loadState) => () => {
+			this.#imageLoadState = loadState;
+			this.requestUpdate();
+		};
+		next.addEventListener("load", settle("loaded"), { signal });
+		next.addEventListener("error", settle("error"), { signal });
+	}
+	#applySource(src) {
+		const img = this.#image;
+		if (!img || !this.#owned) return;
+		if (!src) {
+			this.#imageLoadState = "pending";
+			img.removeAttribute("src");
+		} else if (img.getAttribute("src") !== src) {
+			this.#imageLoadState = "pending";
+			img.setAttribute("src", src);
 		}
-	}
-	#register() {
-		const store = this.#player.value;
-		const container = this.#container.value?.container;
-		if (!this.type || !this.action || !store || !container) return;
-		const resolver = resolveGestureAction(this.action);
-		if (!resolver) return;
-		const { value } = this;
-		const onActivate = (event) => {
-			resolver({
-				store,
-				value,
-				event
-			});
-		};
-		const options = {
-			pointer: this.pointer,
-			region: this.region,
-			disabled: this.disabled,
-			action: this.action,
-			value: this.value
-		};
-		if (this.type === "doubletap") this.#cleanup = createDoubleTapGesture(container, onActivate, options);
-		else this.#cleanup = createTapGesture(container, onActivate, options);
-	}
-	#unregister() {
-		this.#cleanup?.();
-		this.#cleanup = null;
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/hotkey/hotkey-element.js
-var HotkeyElement = class extends UIElement {
+//#region node_modules/@videojs/html/dist/default/define/ui/poster.js
+safeDefine(PosterElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/buffering-indicator/element.js
+var BufferingIndicatorElement = class extends UIElement {
 	constructor(..._args) {
 		super(..._args);
-		this.keys = "";
-		this.action = "";
-		this.value = void 0;
-		this.disabled = false;
-		this.target = "player";
-		this.#player = new PlayerController(this, playerContext);
-		this.#container = new s$1(this, {
-			context: containerContext,
-			callback: () => this.requestUpdate(),
-			subscribe: true
-		});
-		this.#cleanup = null;
+		this.delay = BufferingIndicatorCore.defaultProps.delay;
+		this.#core = new BufferingIndicatorCore();
+		this.#state = new PlayerController(this, playerContext, selectPlayback);
+		this.#disconnect = null;
 	}
 	static {
-		this.tagName = "media-hotkey";
+		this.tagName = "media-buffering-indicator";
 	}
 	static {
-		this.properties = {
-			keys: { type: String },
-			action: { type: String },
-			value: { type: Number },
-			disabled: { type: Boolean },
-			target: { type: String }
-		};
+		this.properties = { delay: { type: Number } };
 	}
-	#player;
-	#container;
-	#cleanup;
+	#core;
+	#state;
+	#disconnect;
 	connectedCallback() {
 		super.connectedCallback();
-		this.style.display = "none";
-		this.#register();
+		if (this.destroyed) return;
+		this.#disconnect = new AbortController();
+		this.#core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
 	}
 	disconnectedCallback() {
 		super.disconnectedCallback();
-		this.#unregister();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		this.#core.setProps(this);
 	}
 	update(changed) {
 		super.update(changed);
-		if (this.isConnected) {
-			this.#unregister();
-			this.#register();
-		}
+		const media = this.#state.value;
+		if (!media) return;
+		this.#core.update(media);
+		applyStateDataAttrs(this, this.#core.state.current, BufferingIndicatorDataAttrs);
 	}
-	#register() {
-		const store = this.#player.value;
-		const container = this.#container.value?.container;
-		if (!this.keys || !this.action || !store || !container) return;
-		const resolver = resolveHotkeyAction(this.action);
-		if (!resolver) return;
-		const { value, action } = this;
-		this.#cleanup = createHotkey(container, {
-			keys: this.keys,
-			action,
-			value,
-			target: this.target,
-			disabled: this.disabled,
-			repeatable: !isHotkeyToggleAction(action),
-			onActivate: (_event, key) => {
-				resolver({
-					store,
-					key,
-					value
-				});
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/buffering-indicator.js
+safeDefine(BufferingIndicatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/context.js
+var dialogContext = n(Symbol("@videojs/dialog"));
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/error-dialog/element.js
+var idCounter$1 = 0;
+function hasAuthoredContent$1(host) {
+	return Array.from(host.childNodes).some((node) => !!node.textContent?.trim());
+}
+var ErrorDialogElement = class extends UIElement {
+	static {
+		this.tagName = "media-error-dialog";
+	}
+	#core = new ErrorDialogCore();
+	#provider = new i(this, { context: dialogContext });
+	#popupId = `vjs-error-dialog-popup-${idCounter$1++}`;
+	#titleId = `vjs-error-dialog-title-${idCounter$1++}`;
+	#descriptionId = `vjs-error-dialog-desc-${idCounter$1++}`;
+	#errorState = new PlayerController(this, playerContext, selectError);
+	#i18n = new I18nController(this, i18nContext);
+	#container = new s$1(this, {
+		context: containerContext,
+		subscribe: true
+	});
+	#dialog = null;
+	#snapshot = null;
+	#modalitySnapshot = null;
+	#lastError = null;
+	#lastDescription = null;
+	#seenCopyParts = new WeakSet();
+	#authoredCopyParts = new WeakSet();
+	constructor() {
+		super();
+		this.#core.setTitleId(this.#titleId);
+		this.#core.setDescriptionId(this.#descriptionId);
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.#dialog = createDialog({
+			transition: createTransition(),
+			onOpenChange: (nextOpen) => {
+				if (!nextOpen) this.#errorState.value?.dismissError();
 			}
 		});
+		if (this.#snapshot) this.#snapshot.track(this.#dialog.input);
+		else this.#snapshot = new SnapshotController(this, this.#dialog.input);
+		if (this.#modalitySnapshot) this.#modalitySnapshot.track(this.#dialog.modality);
+		else this.#modalitySnapshot = new SnapshotController(this, this.#dialog.modality);
 	}
-	#unregister() {
-		this.#cleanup?.();
-		this.#cleanup = null;
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#dialog?.destroy();
+		this.#dialog = null;
+	}
+	willUpdate(_changed) {
+		super.willUpdate(_changed);
+		if (!this.#dialog) return;
+		this.#dialog.setInteractionRoot(this.#container.value?.container ?? null);
+		const errorState = this.#errorState.value;
+		const hasError = Boolean(errorState?.error);
+		const { active: isOpen } = this.#dialog.input.current;
+		if (errorState?.error) this.#lastError = errorState.error;
+		const errorForCopy = errorState?.error ?? (isOpen ? this.#lastError : null);
+		this.#syncDialogCopy(errorForCopy);
+		if (!hasError && !isOpen) {
+			this.#lastError = null;
+			this.#lastDescription = null;
+		}
+		if (hasError && !isOpen) this.#dialog.open();
+		else if (!hasError && isOpen) this.#dialog.close();
+	}
+	update(_changed) {
+		super.update(_changed);
+		if (!this.#dialog) return;
+		const input = this.#dialog.input.current;
+		this.#core.setInput(input);
+		this.#core.setDocumentModal(this.#dialog.modality.current.documentModal);
+		const state = this.#core.getState();
+		applyStateDataAttrs(this, state, ErrorDialogDataAttrs);
+		this.#provider.setValue({
+			state,
+			stateAttrMap: ErrorDialogDataAttrs,
+			dialog: this.#dialog,
+			popupId: this.#popupId,
+			popupAttrs: this.#core.getPopupAttrs(state),
+			close: () => this.#dialog?.close()
+		});
+	}
+	#syncDialogCopy(error) {
+		const t = this.#i18n.value;
+		const title = this.querySelector("media-dialog-title");
+		if (title && !this.#hasAuthoredCopy(title)) title.textContent = translateText(getErrorDialogTitleText(), t);
+		const desc = this.querySelector("media-dialog-description");
+		if (desc && !this.#hasAuthoredCopy(desc)) {
+			const description = error ? resolveErrorDialogDescription(error) : null;
+			if (description) this.#lastDescription = description;
+			const copy = description ?? this.#lastDescription;
+			desc.textContent = copy ? translateText(copy, t) : translateText(getErrorDialogUnexpectedText(), t);
+		}
+		const close = this.querySelector("media-dialog-close");
+		if (close && !this.#hasAuthoredCopy(close)) close.textContent = translateText(getErrorDialogDismissText(), t);
+	}
+	#hasAuthoredCopy(el) {
+		if (!this.#seenCopyParts.has(el)) {
+			this.#seenCopyParts.add(el);
+			if (hasAuthoredContent$1(el)) this.#authoredCopyParts.add(el);
+		}
+		return this.#authoredCopyParts.has(el);
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/live-button/live-button-element.js
-var LiveButtonElement = class extends UIElement {
+//#region node_modules/@videojs/html/dist/default/define/ui/error-dialog.js
+safeDefine(ErrorDialogElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/context-part-element.js
+var ContextPartElement = class extends UIElement {
+	connectedCallback() {
+		super.connectedCallback();
+		this.#applyState();
+	}
+	update(_changed) {
+		super.update(_changed);
+		this.#applyState();
+	}
+	#applyState() {
+		const ctx = this.consumer.value;
+		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/backdrop.js
+var DialogBackdropElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: dialogContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-dialog-backdrop";
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		this.setAttribute("role", "presentation");
+		this.setAttribute("aria-hidden", "true");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/dialog-backdrop.js
+safeDefine(DialogBackdropElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/popup.js
+var DialogPopupElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: dialogContext,
+			subscribe: true
+		});
+		this.#dialog = null;
+	}
+	static {
+		this.tagName = "media-dialog-popup";
+	}
+	#dialog;
+	disconnectedCallback() {
+		this.#dialog?.setPopupElement(null);
+		this.#dialog = null;
+		super.disconnectedCallback();
+	}
+	update(changed) {
+		super.update(changed);
+		const ctx = this.consumer.value;
+		if (!ctx) return;
+		if (this.#dialog !== ctx.dialog) {
+			this.#dialog?.setPopupElement(null);
+			this.#dialog = ctx.dialog;
+			this.#dialog.setPopupElement(this);
+		}
+		applyElementProps(this, {
+			id: ctx.popupId,
+			tabIndex: -1,
+			...ctx.popupAttrs
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/dialog-popup.js
+safeDefine(DialogPopupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/title.js
+var DialogTitleElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: dialogContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-dialog-title";
+	}
+	update(changed) {
+		super.update(changed);
+		const titleId = this.consumer.value?.state.titleId;
+		if (titleId) this.id = titleId;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/dialog-title.js
+safeDefine(DialogTitleElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/description.js
+var DialogDescriptionElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: dialogContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-dialog-description";
+	}
+	update(changed) {
+		super.update(changed);
+		const descriptionId = this.consumer.value?.state.descriptionId;
+		if (descriptionId) this.id = descriptionId;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/dialog-description.js
+safeDefine(DialogDescriptionElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/dialog/close.js
+var DialogCloseElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.#ctx = new s$1(this, {
+			context: dialogContext,
+			subscribe: true
+		});
+		this.#disconnect = null;
+	}
+	static {
+		this.tagName = "media-dialog-close";
+	}
+	static {
+		this.properties = { disabled: { type: Boolean } };
+	}
+	#ctx;
+	#disconnect;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#disconnect = new AbortController();
+		const buttonProps = createButton({
+			onActivate: () => this.#ctx.value?.close(),
+			isDisabled: () => this.disabled
+		});
+		applyElementProps(this, buttonProps, { signal: this.#disconnect.signal });
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	update(_changed) {
+		super.update(_changed);
+		const ctx = this.#ctx.value;
+		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/dialog-close.js
+safeDefine(DialogCloseElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/controls/context.js
+var controlsContext = n(Symbol("@videojs/controls"));
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/controls/element.js
+var ControlsElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.visibility = ControlsCore.defaultProps.visibility;
+		this.#core = new ControlsCore();
+		this.#mediaState = new PlayerController(this, playerContext, selectControls);
+		this.#provider = new i(this, { context: controlsContext });
+		this.#visible = true;
+	}
+	static {
+		this.tagName = "media-controls";
+	}
+	static {
+		this.properties = { visibility: { type: String } };
+	}
+	#core;
+	#mediaState;
+	#provider;
+	#visible;
+	connectedCallback() {
+		super.connectedCallback();
+	}
+	update(_changed) {
+		super.update(_changed);
+		this.#core.setProps({ visibility: this.visibility });
+		this.#core.setMedia(this.#mediaState.value ?? null);
+		const state = this.#core.getState();
+		if (!state) return;
+		applyStateDataAttrs(this, state, ControlsDataAttrs);
+		this.#provider.setValue({
+			state,
+			stateAttrMap: ControlsDataAttrs
+		});
+		const wasVisible = this.#visible;
+		this.#visible = state.visible;
+		if (wasVisible && !state.visible) this.#closeOwnedOverlays();
+	}
+	#closeOwnedOverlays() {
+		for (const element of this.querySelectorAll(POPUP_HOST_SELECTOR)) {
+			const host = element;
+			if (!isFunction(host.close)) continue;
+			host.close("imperative-action");
+		}
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/controls.js
+safeDefine(ControlsElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/controls/backdrop.js
+var ControlsBackdropElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: controlsContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-controls-backdrop";
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		this.setAttribute("role", "presentation");
+		this.setAttribute("aria-hidden", "true");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/controls-backdrop.js
+safeDefine(ControlsBackdropElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/controls/content.js
+var ControlsContentElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: controlsContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-controls-content";
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		this.setAttribute("data-interactive", "");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/controls-content.js
+safeDefine(ControlsContentElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/tooltip/context.js
+var tooltipGroupContext = n(Symbol("@videojs/tooltip-group"));
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/tooltip/group.js
+var TooltipGroupElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.delay = TooltipGroupCore.defaultProps.delay;
+		this.closeDelay = TooltipGroupCore.defaultProps.closeDelay;
+		this.timeout = TooltipGroupCore.defaultProps.timeout;
+		this.#core = new TooltipGroupCore();
+		this.#provider = new i(this, {
+			context: tooltipGroupContext,
+			initialValue: this.#core
+		});
+	}
+	static {
+		this.tagName = "media-tooltip-group";
+	}
+	static {
+		this.properties = {
+			delay: { type: Number },
+			closeDelay: {
+				type: Number,
+				attribute: "close-delay"
+			},
+			timeout: { type: Number }
+		};
+	}
+	#core;
+	#provider;
+	update(_changed) {
+		super.update(_changed);
+		this.#core.setProps(this);
+		this.#provider.setValue(this.#core);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/tooltip-group.js
+safeDefine(TooltipGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/controls/group.js
+var ControlsGroupElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: controlsContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-controls-group";
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.hasAttribute("aria-label") || this.hasAttribute("aria-labelledby")) this.setAttribute("role", "group");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/controls-group.js
+safeDefine(ControlsGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/hotkey/aria-key-shortcuts-controller.js
+var AriaKeyShortcutsController = class {
+	#host;
+	#action;
+	#getValue;
+	#container;
+	#unsubscribe = null;
+	constructor(host, action, options = {}) {
+		this.#host = host;
+		this.#action = action;
+		this.#getValue = options.value;
+		this.#container = new s$1(host, {
+			context: containerContext,
+			callback: (ctx) => this.#connect(ctx?.container),
+			subscribe: true
+		});
+		host.addController(this);
+	}
+	get value() {
+		return this.aria;
+	}
+	get aria() {
+		return this.details.aria;
+	}
+	get shortcut() {
+		return this.details.shortcut;
+	}
+	get details() {
+		const container = this.#container.value?.container;
+		if (!container) return {};
+		return getHotkeyCoordinator(container).getShortcut(this.#action, this.#getValue?.());
+	}
+	hostConnected() {
+		this.#connect(this.#container.value?.container);
+	}
+	hostDisconnected() {
+		this.#disconnect();
+	}
+	#connect(container) {
+		this.#disconnect();
+		if (!container) return;
+		const coordinator = getHotkeyCoordinator(container);
+		const notify = () => {
+			this.#host.requestUpdate();
+		};
+		this.#unsubscribe = coordinator.subscribeShortcutChanges(notify);
+		notify();
+	}
+	#disconnect() {
+		this.#unsubscribe?.();
+		this.#unsubscribe = null;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/media-button-element.js
+function getLabelParams(core, state) {
+	return core.getLabelParams?.(state);
+}
+var MediaButtonElement = class extends UIElement {
 	constructor(..._args) {
 		super(..._args);
 		this.disabled = false;
 		this.label = "";
-		this.core = new LiveButtonCore();
-		this.live = new PlayerController(this, playerContext, selectLive);
-		this.time = new PlayerController(this, playerContext, selectTime);
-		this.buffer = new PlayerController(this, playerContext, selectBuffer);
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#defaultContent = false;
+		this.hotkeyAction = void 0;
 		this.#disconnect = null;
-	}
-	static {
-		this.tagName = "media-live-button";
+		this.#hotkeyRegistry = null;
+		this.#i18n = new I18nController(this, i18nContext);
 	}
 	static {
 		this.properties = {
@@ -16060,24 +16495,28 @@ var LiveButtonElement = class extends UIElement {
 			disabled: { type: Boolean }
 		};
 	}
-	#i18n;
+	getIsButtonDisabled() {
+		return this.disabled || !this.mediaState.value;
+	}
+	handleActivate(event, source) {
+		Promise.resolve(this.activate(this.mediaState.value, event, source)).catch((error) => {});
+	}
+	get hotkeyValue() {}
 	get $state() {
 		return this.core.state;
 	}
-	#defaultContent;
 	#disconnect;
+	#hotkeyRegistry;
+	#lastHotkeyShortcut;
+	#i18n;
 	connectedCallback() {
 		super.connectedCallback();
 		if (this.destroyed) return;
-		this.#defaultContent ||= !this.textContent?.trim();
-		if (this.#defaultContent) this.textContent = translateText(LiveButtonCore.defaultText, this.#i18n.value);
+		if (this.hotkeyAction && !this.#hotkeyRegistry) this.#hotkeyRegistry = new AriaKeyShortcutsController(this, this.hotkeyAction, { value: () => this.hotkeyValue });
 		this.#disconnect = new AbortController();
 		const buttonProps = createButton({
-			onActivate: () => {
-				const media = this.#getMedia();
-				if (media) this.core.seekToLive(media);
-			},
-			isDisabled: () => this.disabled || !this.#getMedia()
+			onActivate: (event, source) => this.handleActivate(event, source),
+			isDisabled: () => this.getIsButtonDisabled()
 		});
 		applyElementProps(this, buttonProps, { signal: this.#disconnect.signal });
 	}
@@ -16089,79 +16528,48 @@ var LiveButtonElement = class extends UIElement {
 	getLabel() {
 		return this.core.state.current.label ? resolveText(this.core.state.current.label) : void 0;
 	}
+	getShortcut() {
+		return this.#hotkeyRegistry?.shortcut;
+	}
 	getResolvedLabel() {
-		if (!this.#getMedia()) return void 0;
+		const media = this.mediaState.value;
+		if (!media) return void 0;
+		this.core.setMedia(media);
 		const state = this.core.getState();
-		return translateText(this.core.getLabel(state), this.#i18n.value);
+		return translateText(this.core.getLabel(state), this.#i18n.value, getLabelParams(this.core, state));
 	}
 	willUpdate(changed) {
 		super.willUpdate(changed);
-		this.core.setProps(this);
+		this.core.setProps?.(this);
 	}
 	update(changed) {
 		super.update(changed);
-		if (this.#defaultContent) this.textContent = translateText(LiveButtonCore.defaultText, this.#i18n.value);
-		const media = this.#getMedia();
+		const media = this.mediaState.value;
+		this.#syncHotkeyShortcut();
 		if (!media) return;
 		this.core.setMedia(media);
 		const state = this.core.getState();
-		const attrs = this.core.getAttrs(state);
+		const attrs = this.core.getAttrs?.(state) ?? {};
+		if (isText(attrs["aria-label"])) attrs["aria-label"] = translateText(attrs["aria-label"], this.#i18n.value, getLabelParams(this.core, state));
 		applyElementProps(this, {
 			...attrs,
-			"aria-label": translateText(attrs["aria-label"], this.#i18n.value)
+			"aria-keyshortcuts": this.#hotkeyRegistry?.aria,
+			...isHideable(state) && { hidden: state.hidden ? "" : void 0 }
 		});
-		applyStateDataAttrs(this, state, LiveButtonDataAttrs);
+		applyStateDataAttrs(this, state, this.stateAttrMap);
 	}
-	#getMedia() {
-		const live = this.live.value;
-		const time = this.time.value;
-		const buffer = this.buffer.value;
-		if (!live || !time || !buffer) return null;
-		return {
-			currentTime: time.currentTime,
-			seek: time.seek,
-			seekable: buffer.seekable,
-			liveEdgeStart: live.liveEdgeStart,
-			targetLiveWindow: live.targetLiveWindow
-		};
+	#syncHotkeyShortcut() {
+		const shortcut = this.getShortcut();
+		if (shortcut === this.#lastHotkeyShortcut) return;
+		this.#lastHotkeyShortcut = shortcut;
+		this.dispatchEvent(new CustomEvent(HOTKEY_SHORTCUT_CHANGE_EVENT));
 	}
 };
+function isHideable(state) {
+	return isObject(state) && isBoolean(state.hidden);
+}
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/mute-button/mute-button-element.js
-var MuteButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.core = new MuteButtonCore();
-		this.stateAttrMap = MuteButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectVolume);
-		this.hotkeyAction = "toggleMuted";
-	}
-	static {
-		this.tagName = "media-mute-button";
-	}
-	activate(state) {
-		this.core.toggle(state);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/pip-button/pip-button-element.js
-var PiPButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.core = new PiPButtonCore();
-		this.stateAttrMap = PiPButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectPiP);
-		this.hotkeyAction = "togglePictureInPicture";
-	}
-	static {
-		this.tagName = "media-pip-button";
-	}
-	activate(state) {
-		return this.core.toggle(state);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/play-button/play-button-element.js
+//#region node_modules/@videojs/html/dist/default/ui/play-button/element.js
 var PlayButtonElement = class extends MediaButtonElement {
 	constructor(..._args) {
 		super(..._args);
@@ -16178,103 +16586,8 @@ var PlayButtonElement = class extends MediaButtonElement {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/playback-rate-button/playback-rate-button-element.js
-var PlaybackRateButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.commandfor = void 0;
-		this.core = new PlaybackRateButtonCore();
-		this.stateAttrMap = PlaybackRateButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectPlaybackRate);
-		this.hotkeyAction = "speedUp";
-	}
-	static {
-		this.tagName = "media-playback-rate-button";
-	}
-	static {
-		this.properties = {
-			label: { type: String },
-			disabled: { type: Boolean },
-			commandfor: { type: String }
-		};
-	}
-	activate(state, event) {
-		if (this.commandfor) {
-			if (event instanceof KeyboardEvent) this.click();
-			return;
-		}
-		this.core.cycle(state);
-	}
-	getIsButtonDisabled() {
-		const media = this.mediaState.value;
-		if (super.getIsButtonDisabled()) return true;
-		if (this.commandfor && media && media.playbackRates.length === 0) return true;
-		return false;
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		if (changed.has("commandfor")) if (this.commandfor) this.setAttribute("commandfor", this.commandfor);
-		else this.removeAttribute("commandfor");
-	}
-	update(changed) {
-		super.update(changed);
-		if (!this.mediaState.value || !this.commandfor) return;
-		applyElementProps(this, { "aria-disabled": this.getIsButtonDisabled() ? "true" : void 0 });
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/playback-rate-radio-group/playback-rate-radio-group-element.js
-var PlaybackRateRadioGroupElement = class extends MenuRadioGroupElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.formatRate = PlaybackRateRadioGroupCore.defaultProps.formatRate;
-		this.#core = new PlaybackRateRadioGroupCore();
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#mediaState = new PlayerController(this, playerContext, selectPlaybackRate);
-		this.#options = new RadioOptionsController(this, {
-			setItemAttributes: (item, option) => item.setAttribute("data-rate", option.value),
-			onValueChange: (value) => {
-				const media = this.#mediaState.value;
-				if (media) this.#core.selectValue(media, value);
-			}
-		});
-	}
-	static {
-		this.tagName = "media-playback-rate-radio-group";
-	}
-	static {
-		this.properties = {
-			...MenuRadioGroupElement.properties,
-			disabled: { type: Boolean }
-		};
-	}
-	#core;
-	#i18n;
-	#mediaState;
-	#options;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-	}
-	update(changed) {
-		const media = this.#mediaState.value;
-		let state = null;
-		if (media) {
-			this.#core.setProps({
-				formatRate: this.formatRate,
-				disabled: this.disabled
-			});
-			this.#core.setMedia(media);
-			state = this.#core.getState();
-			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value, this.#core.getLabelParams(state)));
-			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
-			this.publishMenuTriggerState(state.disabled, state.availability);
-		}
-		super.update(changed);
-		if (state) applyStateDataAttrs(this, state, PlaybackRateRadioGroupDataAttrs);
-	}
-};
+//#region node_modules/@videojs/html/dist/default/define/ui/play-button.js
+safeDefine(PlayButtonElement);
 //#endregion
 //#region node_modules/@videojs/html/dist/default/ui/position-controller.js
 var popupId = 0;
@@ -16348,2493 +16661,7 @@ function nextPopupId(root) {
 	return id;
 }
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/popover/popover-element.js
-var PopoverElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.open = PopoverCore.defaultProps.open;
-		this.defaultOpen = PopoverCore.defaultProps.defaultOpen;
-		this.side = PopoverCore.defaultProps.side;
-		this.align = PopoverCore.defaultProps.align;
-		this.modal = PopoverCore.defaultProps.modal;
-		this.closeOnEscape = PopoverCore.defaultProps.closeOnEscape;
-		this.closeOnOutsideClick = PopoverCore.defaultProps.closeOnOutsideClick;
-		this.openOnHover = PopoverCore.defaultProps.openOnHover;
-		this.delay = PopoverCore.defaultProps.delay;
-		this.closeDelay = PopoverCore.defaultProps.closeDelay;
-		this.boundary = "container";
-		this.#core = new PopoverCore();
-		this.#containerCtx = new s$1(this, {
-			context: containerContext,
-			subscribe: true
-		});
-		this.#popupGroupCtx = new s$1(this, { context: popupGroupContext });
-		this.#position = new PositionController(this);
-		this.#popover = null;
-		this.#snapshot = null;
-		this.#disconnect = null;
-		this.#triggerAbort = null;
-		this.#currentTrigger = null;
-	}
-	static {
-		this.tagName = "media-popover";
-	}
-	static {
-		this.properties = {
-			open: { type: Boolean },
-			defaultOpen: {
-				type: Boolean,
-				attribute: "default-open"
-			},
-			side: { type: String },
-			align: { type: String },
-			modal: { type: Boolean },
-			closeOnEscape: {
-				type: Boolean,
-				attribute: "close-on-escape"
-			},
-			closeOnOutsideClick: {
-				type: Boolean,
-				attribute: "close-on-outside-click"
-			},
-			openOnHover: {
-				type: Boolean,
-				attribute: "open-on-hover"
-			},
-			delay: { type: Number },
-			closeDelay: {
-				type: Number,
-				attribute: "close-delay"
-			},
-			boundary: { type: String }
-		};
-	}
-	#core;
-	#containerCtx;
-	#popupGroupCtx;
-	#position;
-	#popover;
-	#snapshot;
-	#disconnect;
-	#triggerAbort;
-	#currentTrigger;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.setAttribute(POPUP_HOST_ATTR, "");
-		this.#disconnect = new AbortController();
-		this.#popover = createPopover({
-			transition: createTransition(),
-			onOpenChange: (nextOpen, details) => {
-				this.open = nextOpen;
-				this.dispatchEvent(new CustomEvent("open-change", { detail: {
-					open: nextOpen,
-					...details
-				} }));
-			},
-			closeOnEscape: () => this.closeOnEscape,
-			closeOnOutsideClick: () => this.closeOnOutsideClick,
-			openOnHover: () => this.openOnHover,
-			delay: () => this.delay,
-			closeDelay: () => this.closeDelay,
-			group: () => this.#popupGroupCtx.value
-		});
-		this.#popover.setPopupElement(this);
-		applyElementProps(this, this.#popover.popupProps, { signal: this.#disconnect.signal });
-		if (this.#snapshot) this.#snapshot.track(this.#popover.input);
-		else this.#snapshot = new SnapshotController(this, this.#popover.input);
-	}
-	firstUpdated(changed) {
-		super.firstUpdated(changed);
-		if (this.defaultOpen && !this.open) this.#popover?.open();
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	destroyCallback() {
-		this.#cleanupTrigger();
-		this.#popover?.destroy();
-		super.destroyCallback();
-	}
-	close(reason = "imperative-action") {
-		this.#popover?.close(reason);
-	}
-	get triggerElement() {
-		return this.#currentTrigger;
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		this.#core.setProps(this);
-		if (this.#popover && changed.has("open")) {
-			const { active: interactionOpen } = this.#popover.input.current;
-			if (this.open !== interactionOpen) if (this.open) this.#popover.open();
-			else this.#popover.close();
-		}
-	}
-	update(_changed) {
-		super.update(_changed);
-		if (!this.#popover) return;
-		const triggerEl = this.#position.findTrigger();
-		this.#syncTrigger(triggerEl);
-		const input = this.#popover.input.current;
-		this.#core.setInput(input);
-		const state = this.#core.getState();
-		applyElementProps(this, this.#core.getPopupAttrs(state));
-		applyStateDataAttrs(this, state, PopoverDataAttrs);
-		if (state.open) tryShowPopover(this);
-		else tryHidePopover(this);
-		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, this.#core.getTriggerAttrs(state, this.id));
-		if (!state.open) {
-			this.#position.cleanup();
-			return;
-		}
-		this.#position.sync({
-			anchorName: this.id,
-			position: {
-				side: state.side,
-				align: state.align
-			},
-			trigger: this.#currentTrigger,
-			boundary: this.boundary,
-			container: this.#containerCtx.value?.container ?? null,
-			onSideChange: (side) => this.setAttribute(PopoverDataAttrs.side, side)
-		});
-	}
-	#syncTrigger(triggerEl) {
-		if (triggerEl === this.#currentTrigger) return;
-		this.#position.cleanup();
-		this.#cleanupTrigger();
-		this.#currentTrigger = triggerEl;
-		this.#popover?.setTriggerElement(triggerEl);
-		if (triggerEl && this.#popover) {
-			this.#triggerAbort = new AbortController();
-			applyElementProps(triggerEl, this.#popover.triggerProps, { signal: this.#triggerAbort.signal });
-		}
-	}
-	#cleanupTrigger() {
-		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, {
-			"aria-expanded": void 0,
-			"aria-haspopup": void 0,
-			"aria-controls": void 0
-		});
-		this.#triggerAbort?.abort();
-		this.#triggerAbort = null;
-		this.#currentTrigger = null;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/poster/poster-element.js
-function composedChildren(element) {
-	if (element instanceof HTMLSlotElement) {
-		const assigned = element.assignedElements();
-		if (assigned.length > 0) return assigned;
-	}
-	return [...element.children];
-}
-function findImage(element) {
-	for (const child of composedChildren(element)) {
-		if (child instanceof HTMLImageElement) return child;
-		const nested = findImage(child);
-		if (nested) return nested;
-	}
-	return null;
-}
-function hasSource(img) {
-	if (img.hasAttribute("src") || img.hasAttribute("srcset")) return true;
-	const parent = img.parentElement;
-	return parent?.localName === "picture" && parent.querySelector("source") !== null;
-}
-function hasOwnSource(img) {
-	return !!img.getAttribute("src") || img.hasAttribute("srcset");
-}
-var PosterElement = class extends UIElement {
-	static {
-		this.tagName = "media-poster";
-	}
-	#core = new PosterCore();
-	#children = new MutationObserver(() => this.requestUpdate());
-	#playback = new PlayerController(this, playerContext, selectPlayback);
-	#metadata = new PlayerController(this, playerContext, selectMetadata);
-	#image = null;
-	#owned = false;
-	#imageLoadState = "pending";
-	#imageEvents = null;
-	#disconnect = null;
-	#warnedMissingImage = false;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#disconnect = new AbortController();
-		const { signal } = this.#disconnect;
-		this.addEventListener("slotchange", () => this.requestUpdate(), { signal });
-		this.#children.observe(this, {
-			childList: true,
-			subtree: true
-		});
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#adopt(null);
-		this.#children.disconnect();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	get #loadState() {
-		if (!this.#image || !hasSource(this.#image)) return "none";
-		return this.#imageLoadState === "pending" ? "loading" : this.#imageLoadState;
-	}
-	update(changed) {
-		super.update(changed);
-		const playback = this.#playback.value;
-		if (!playback) return;
-		this.#core.setMedia({
-			started: playback.started,
-			poster: this.#metadata.value?.poster ?? ""
-		});
-		const { src } = this.#core.getState();
-		this.#adopt(findImage(this));
-		this.#applySource(src);
-		this.#core.setImageLoadState(this.#loadState);
-		applyStateDataAttrs(this, this.#core.getState(), PosterDataAttrs);
-	}
-	#adopt(next) {
-		if (next === this.#image) return;
-		if (this.#owned) this.#image?.removeAttribute("src");
-		this.#imageEvents?.abort();
-		this.#imageEvents = null;
-		this.#image = next;
-		this.#owned = next !== null && !hasSource(next);
-		this.#imageLoadState = "pending";
-		if (!next) return;
-		if (next.naturalWidth > 0) this.#imageLoadState = "loaded";
-		else if (next.complete && hasOwnSource(next)) this.#imageLoadState = "error";
-		this.#imageEvents = new AbortController();
-		const { signal } = this.#imageEvents;
-		const settle = (loadState) => () => {
-			this.#imageLoadState = loadState;
-			this.requestUpdate();
-		};
-		next.addEventListener("load", settle("loaded"), { signal });
-		next.addEventListener("error", settle("error"), { signal });
-	}
-	#applySource(src) {
-		const img = this.#image;
-		if (!img) return;
-		if (!this.#owned) return;
-		if (!src) {
-			this.#imageLoadState = "pending";
-			img.removeAttribute("src");
-		} else if (img.getAttribute("src") !== src) {
-			this.#imageLoadState = "pending";
-			img.setAttribute("src", src);
-		}
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/quality-radio-group/quality-radio-group-element.js
-var QualityRadioGroupElement = class extends MenuRadioGroupElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.label = "";
-		this.formatRendition = QualityRadioGroupCore.defaultProps.formatRendition;
-		this.#core = new QualityRadioGroupCore();
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#mediaState = new PlayerController(this, playerContext, selectQuality);
-		this.#options = new RadioOptionsController(this, {
-			renderItem: (item, label, option) => this.#setContent(item, label, option.tier, option.badge),
-			setItemAttributes: (item, option) => item.setAttribute("data-rendition", option.value),
-			getOptionCacheKey: (option) => `${option.tier ?? ""}:${option.badge ?? ""}`,
-			onValueChange: (value) => {
-				const media = this.#mediaState.value;
-				if (media) this.#core.selectValue(media, value);
-			}
-		});
-	}
-	static {
-		this.tagName = "media-quality-radio-group";
-	}
-	static {
-		this.properties = {
-			...MenuRadioGroupElement.properties,
-			disabled: { type: Boolean },
-			label: { type: String }
-		};
-	}
-	#core;
-	#i18n;
-	#mediaState;
-	#options;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-	}
-	update(changed) {
-		const media = this.#mediaState.value;
-		let state = null;
-		if (media) {
-			this.#core.setProps({
-				formatRendition: this.formatRendition,
-				disabled: this.disabled,
-				label: this.label
-			});
-			this.#core.setMedia(media);
-			state = this.#core.getState();
-			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
-			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
-			this.publishMenuTriggerState(state.disabled, state.availability);
-		}
-		super.update(changed);
-		if (state) applyStateDataAttrs(this, state, QualityRadioGroupDataAttrs);
-	}
-	#setContent(item, label, tier, badge) {
-		const labelPart = item.querySelector("[data-part~=\"label\"]");
-		const tierPart = item.querySelector("[data-part~=\"tier\"]");
-		const badgePart = item.querySelector("[data-part~=\"badge\"]");
-		if (labelPart) labelPart.textContent = label;
-		if (tierPart) {
-			tierPart.textContent = tier ?? "";
-			tierPart.hidden = !tier;
-		}
-		if (badgePart) {
-			badgePart.textContent = badge ?? "";
-			badgePart.hidden = !badge;
-		}
-		if (!labelPart && !tierPart && !badgePart) item.textContent = [
-			label,
-			tier,
-			badge
-		].filter(Boolean).join(" ");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/seek-button/seek-button-element.js
-var SeekButtonElement = class extends MediaButtonElement {
-	constructor(..._args) {
-		super(..._args);
-		this.seconds = SeekButtonCore.defaultProps.seconds;
-		this.core = new SeekButtonCore();
-		this.stateAttrMap = SeekButtonDataAttrs;
-		this.mediaState = new PlayerController(this, playerContext, selectTime);
-		this.hotkeyAction = "seekStep";
-	}
-	static {
-		this.tagName = "media-seek-button";
-	}
-	static {
-		this.properties = {
-			...MediaButtonElement.properties,
-			seconds: { type: Number }
-		};
-	}
-	get hotkeyValue() {
-		return this.seconds;
-	}
-	activate(state) {
-		this.core.seek(state);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/context.js
-var sliderContext = n(Symbol("@videojs/slider"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time-slider/time-slider-chapters/time-slider-chapter-title-element.js
-var TimeSliderChapterTitleElement = class extends UIElement {
-	static {
-		this.tagName = "media-time-slider-chapter-title";
-	}
-	#core = new TimeSliderChaptersCore();
-	#slider = new s$1(this, {
-		context: sliderContext,
-		subscribe: true
-	});
-	#textTrack = new PlayerController(this, playerContext, selectTextTrack);
-	#time = new PlayerController(this, playerContext, selectTime);
-	update(_changed) {
-		super.update(_changed);
-		const slider = this.#slider.value;
-		if (!slider) return;
-		const duration = this.#time.value?.duration ?? 0;
-		const { chapters } = this.#core.getRanges(this.#textTrack.value?.chaptersCues ?? [], 0, duration);
-		const keyboard = slider.state.interactive && !slider.state.pointing && !slider.state.dragging;
-		const value = slider.state.pointing || slider.state.dragging ? slider.pointerValue : slider.state.value;
-		const chapter = this.#core.findChapter(chapters, value);
-		this.textContent = chapter?.cue?.text ?? "";
-		if (keyboard) {
-			this.removeAttribute("aria-hidden");
-			this.setAttribute("aria-live", "polite");
-		} else {
-			this.setAttribute("aria-hidden", "true");
-			this.removeAttribute("aria-live");
-		}
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time-slider/time-slider-chapters/time-slider-chapters-element.js
-var TimeSliderChaptersElement = class extends UIElement {
-	static {
-		this.tagName = "media-time-slider-chapters";
-	}
-	#segments = new SliderSegmentsCore();
-	#core = new TimeSliderChaptersCore();
-	#slider = new s$1(this, {
-		context: sliderContext,
-		subscribe: true
-	});
-	#textTrack = new PlayerController(this, playerContext, selectTextTrack);
-	#buffer = new PlayerController(this, playerContext, selectBuffer);
-	#time = new PlayerController(this, playerContext, selectTime);
-	#rendered = new Map();
-	#templateRoot = null;
-	#templateChecked = false;
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("aria-hidden", "true");
-	}
-	update(_changed) {
-		super.update(_changed);
-		const slider = this.#slider.value;
-		const duration = this.#time.value?.duration ?? 0;
-		const templateRoot = this.#getTemplateRoot();
-		if (!slider) return;
-		applyStateDataAttrs(this, slider.state, slider.stateAttrMap);
-		if (!templateRoot) return;
-		const { chapters, ranges, max } = this.#core.getRanges(this.#textTrack.value?.chaptersCues ?? [], 0, duration);
-		const geometry = this.#segments.getGeometry({
-			ranges,
-			min: 0,
-			max,
-			orientation: slider.state.orientation
-		});
-		const buffered = this.#buffer.value?.buffered ?? [];
-		const bufferedEnd = buffered.length ? buffered[buffered.length - 1][1] : 0;
-		const next = new Map();
-		for (const segment of geometry) {
-			const state = this.#core.getState(this.#segments.getState(segment, slider.state, slider.pointerValue), chapters, bufferedEnd);
-			let root = this.#rendered.get(state.key);
-			if (!root) root = cloneTemplateRoot(templateRoot, this.ownerDocument);
-			this.#setStyle(root, "pointer-events", state.cue ? void 0 : "none");
-			this.#setStyle(root, TimeSliderChapterCSSVars.start, state.startPercent);
-			this.#setStyle(root, TimeSliderChapterCSSVars.end, state.endPercent);
-			this.#setStyle(root, TimeSliderChapterCSSVars.width, state.width ?? state.height);
-			this.#setStyle(root, TimeSliderChapterCSSVars.fill, `${state.fillPercent}%`);
-			this.#setStyle(root, TimeSliderChapterCSSVars.buffer, `${state.bufferPercent}%`);
-			applyStateDataAttrs(root, slider.state, slider.stateAttrMap);
-			applyStateDataAttrs(root, state, TimeSliderChapterDataAttrs);
-			next.set(state.key, root);
-		}
-		for (const [key, root] of this.#rendered) if (!next.has(key)) root.remove();
-		let before = null;
-		for (const root of [...next.values()].reverse()) {
-			if (root.parentNode !== this || root.nextSibling !== before) this.insertBefore(root, before);
-			before = root;
-		}
-		this.#rendered.clear();
-		for (const [key, rendered] of next) this.#rendered.set(key, rendered);
-	}
-	#getTemplateRoot() {
-		if (this.#templateChecked) return this.#templateRoot;
-		const template = getTemplateElement(this);
-		if (!template) {
-			for (const node of [...this.childNodes]) node.remove();
-			return null;
-		}
-		this.#templateChecked = true;
-		const root = getTemplateRoot(template);
-		for (const node of [...this.childNodes]) if (node !== template) node.remove();
-		if (root?.namespaceURI !== "http://www.w3.org/1999/xhtml") return null;
-		this.#templateRoot = root;
-		return this.#templateRoot;
-	}
-	#setStyle(element, name, value) {
-		if (value === void 0) element.style.removeProperty(name);
-		else element.style.setProperty(name, value);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/context.js
-var dialogContext = n(Symbol("@videojs/dialog"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/context-part-element.js
-var ContextPartElement = class extends UIElement {
-	connectedCallback() {
-		super.connectedCallback();
-		this.#applyState();
-	}
-	update(_changed) {
-		super.update(_changed);
-		this.#applyState();
-	}
-	#applyState() {
-		const ctx = this.consumer.value;
-		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/controls/context.js
-var controlsContext = n(Symbol("@videojs/controls"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/controls/controls-backdrop-element.js
-var ControlsBackdropElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: controlsContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-controls-backdrop";
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("role", "presentation");
-		this.setAttribute("aria-hidden", "true");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/controls/controls-content-element.js
-var ControlsContentElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: controlsContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-controls-content";
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("data-interactive", "");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/controls/controls-element.js
-var ControlsElement = class extends UIElement {
-	static {
-		this.tagName = "media-controls";
-	}
-	#core = new ControlsCore();
-	#mediaState = new PlayerController(this, playerContext, selectControls);
-	#provider = new i(this, { context: controlsContext });
-	#visible = true;
-	connectedCallback() {
-		super.connectedCallback();
-	}
-	update(_changed) {
-		super.update(_changed);
-		const media = this.#mediaState.value;
-		if (!media) return;
-		this.#core.setMedia(media);
-		const state = this.#core.getState();
-		applyStateDataAttrs(this, state, ControlsDataAttrs);
-		this.#provider.setValue({
-			state,
-			stateAttrMap: ControlsDataAttrs
-		});
-		const wasVisible = this.#visible;
-		this.#visible = state.visible;
-		if (wasVisible && !state.visible) this.#closeOwnedOverlays();
-	}
-	#closeOwnedOverlays() {
-		for (const element of this.querySelectorAll(POPUP_HOST_SELECTOR)) {
-			const host = element;
-			if (!isFunction(host.close)) continue;
-			host.close("imperative-action");
-		}
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/controls/controls-group-element.js
-var ControlsGroupElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: controlsContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-controls-group";
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.hasAttribute("aria-label") || this.hasAttribute("aria-labelledby")) this.setAttribute("role", "group");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/dialog-backdrop-element.js
-var DialogBackdropElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: dialogContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-dialog-backdrop";
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("role", "presentation");
-		this.setAttribute("aria-hidden", "true");
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/dialog-close-element.js
-var DialogCloseElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.#ctx = new s$1(this, {
-			context: dialogContext,
-			subscribe: true
-		});
-		this.#disconnect = null;
-	}
-	static {
-		this.tagName = "media-dialog-close";
-	}
-	static {
-		this.properties = { disabled: { type: Boolean } };
-	}
-	#ctx;
-	#disconnect;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-		const buttonProps = createButton({
-			onActivate: () => this.#ctx.value?.close(),
-			isDisabled: () => this.disabled
-		});
-		applyElementProps(this, buttonProps, { signal: this.#disconnect.signal });
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/dialog-description-element.js
-var DialogDescriptionElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: dialogContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-dialog-description";
-	}
-	update(changed) {
-		super.update(changed);
-		const descriptionId = this.consumer.value?.state.descriptionId;
-		if (descriptionId) this.id = descriptionId;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/dialog-popup-element.js
-var DialogPopupElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: dialogContext,
-			subscribe: true
-		});
-		this.#dialog = null;
-	}
-	static {
-		this.tagName = "media-dialog-popup";
-	}
-	#dialog;
-	disconnectedCallback() {
-		this.#dialog?.setPopupElement(null);
-		this.#dialog = null;
-		super.disconnectedCallback();
-	}
-	update(changed) {
-		super.update(changed);
-		const ctx = this.consumer.value;
-		if (!ctx) return;
-		if (this.#dialog !== ctx.dialog) {
-			this.#dialog?.setPopupElement(null);
-			this.#dialog = ctx.dialog;
-			this.#dialog.setPopupElement(this);
-		}
-		applyElementProps(this, {
-			id: ctx.popupId,
-			tabIndex: -1,
-			...ctx.popupAttrs
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/dialog/dialog-title-element.js
-var DialogTitleElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: dialogContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-dialog-title";
-	}
-	update(changed) {
-		super.update(changed);
-		const titleId = this.consumer.value?.state.titleId;
-		if (titleId) this.id = titleId;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/error-dialog/error-dialog-element.js
-var idCounter$2 = 0;
-function hasAuthoredContent$1(host) {
-	return Array.from(host.childNodes).some((node) => !!node.textContent?.trim());
-}
-var ErrorDialogElement = class extends UIElement {
-	static {
-		this.tagName = "media-error-dialog";
-	}
-	#core = new ErrorDialogCore();
-	#provider = new i(this, { context: dialogContext });
-	#popupId = `vjs-error-dialog-popup-${idCounter$2++}`;
-	#titleId = `vjs-error-dialog-title-${idCounter$2++}`;
-	#descriptionId = `vjs-error-dialog-desc-${idCounter$2++}`;
-	#errorState = new PlayerController(this, playerContext, selectError);
-	#i18n = new I18nController(this, i18nContext);
-	#dialog = null;
-	#snapshot = null;
-	#lastError = null;
-	#lastDescription = null;
-	#seenCopyParts = new WeakSet();
-	#authoredCopyParts = new WeakSet();
-	constructor() {
-		super();
-		this.#core.setTitleId(this.#titleId);
-		this.#core.setDescriptionId(this.#descriptionId);
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#dialog = createDialog({
-			transition: createTransition(),
-			onOpenChange: (nextOpen) => {
-				if (!nextOpen) this.#errorState.value?.dismissError();
-			}
-		});
-		if (this.#snapshot) this.#snapshot.track(this.#dialog.input);
-		else this.#snapshot = new SnapshotController(this, this.#dialog.input);
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#dialog?.destroy();
-		this.#dialog = null;
-	}
-	willUpdate(_changed) {
-		super.willUpdate(_changed);
-		if (!this.#dialog) return;
-		const errorState = this.#errorState.value;
-		const hasError = Boolean(errorState?.error);
-		const { active: isOpen } = this.#dialog.input.current;
-		if (errorState?.error) this.#lastError = errorState.error;
-		const errorForCopy = errorState?.error ?? (isOpen ? this.#lastError : null);
-		this.#syncDialogCopy(errorForCopy);
-		if (!hasError && !isOpen) {
-			this.#lastError = null;
-			this.#lastDescription = null;
-		}
-		if (hasError && !isOpen) this.#dialog.open();
-		else if (!hasError && isOpen) this.#dialog.close();
-	}
-	update(_changed) {
-		super.update(_changed);
-		if (!this.#dialog) return;
-		const input = this.#dialog.input.current;
-		this.#core.setInput(input);
-		const state = this.#core.getState();
-		applyStateDataAttrs(this, state, ErrorDialogDataAttrs);
-		this.#provider.setValue({
-			state,
-			stateAttrMap: ErrorDialogDataAttrs,
-			dialog: this.#dialog,
-			popupId: this.#popupId,
-			popupAttrs: this.#core.getPopupAttrs(state),
-			close: () => this.#dialog?.close()
-		});
-	}
-	#syncDialogCopy(error) {
-		const t = this.#i18n.value;
-		const title = this.querySelector("media-dialog-title");
-		if (title && !this.#hasAuthoredCopy(title)) title.textContent = translateText(getErrorDialogTitleText(), t);
-		const desc = this.querySelector("media-dialog-description");
-		if (desc && !this.#hasAuthoredCopy(desc)) {
-			const description = error ? resolveErrorDialogDescription(error) : null;
-			if (description) this.#lastDescription = description;
-			const copy = description ?? this.#lastDescription;
-			desc.textContent = copy ? translateText(copy, t) : translateText(getErrorDialogUnexpectedText(), t);
-		}
-		const close = this.querySelector("media-dialog-close");
-		if (close && !this.#hasAuthoredCopy(close)) close.textContent = translateText(getErrorDialogDismissText(), t);
-	}
-	#hasAuthoredCopy(el) {
-		if (!this.#seenCopyParts.has(el)) {
-			this.#seenCopyParts.add(el);
-			if (hasAuthoredContent$1(el)) this.#authoredCopyParts.add(el);
-		}
-		return this.#authoredCopyParts.has(el);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-checkbox-item-element.js
-var MenuCheckboxItemElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.checked = false;
-		this.disabled = false;
-		this.#ctx = new s$1(this, {
-			context: menuContext,
-			subscribe: true
-		});
-		this.#disconnect = null;
-		this.#registered = false;
-		this.#cleanupRegistration = null;
-	}
-	static {
-		this.tagName = "media-menu-checkbox-item";
-	}
-	static {
-		this.properties = {
-			checked: { type: Boolean },
-			disabled: { type: Boolean }
-		};
-	}
-	#ctx;
-	#disconnect;
-	#registered;
-	#cleanupRegistration;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-		this.#registered = false;
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#cleanupRegistration?.();
-		this.#cleanupRegistration = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-		this.#registered = false;
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (!ctx || !this.#disconnect) return;
-		if (!this.#registered) {
-			this.#registered = true;
-			this.#cleanupRegistration = ctx.menu.registerItem(this);
-			applyElementProps(this, {
-				onClick: () => {
-					if (!this.#ctx.value || this.disabled) return;
-					this.checked = !this.checked;
-					this.dispatchEvent(new CustomEvent("checked-change", {
-						detail: { checked: this.checked },
-						bubbles: true
-					}));
-				},
-				onPointerenter: () => {
-					const currentCtx = this.#ctx.value;
-					if (!this.disabled) currentCtx?.menu.highlight(this, {
-						focus: false,
-						pointer: true
-					});
-				}
-			}, { signal: this.#disconnect.signal });
-		}
-		applyElementProps(this, {
-			role: "menuitemcheckbox",
-			"aria-checked": String(this.checked),
-			"aria-disabled": this.disabled ? "true" : void 0
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-content-element.js
-var defaultTriggerState = {
-	hint: "",
-	disabled: false
-};
-var idCounter$1 = 0;
-var MenuContentElement = class MenuContentElement extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.open = false;
-		this.defaultOpen = false;
-		this.#root = new s$1(this, {
-			context: menuContext,
-			subscribe: true
-		});
-		this.#provider = new i(this, { context: menuContext });
-		this.#core = new MenuCore();
-		this.#generatedId = `vjs-menu-content-${idCounter$1++}`;
-		this.#context = null;
-		this.#menu = null;
-		this.#parentMenu = null;
-		this.#rootMenu = null;
-		this.#ownsMenu = false;
-		this.#disconnect = null;
-		this.#cleanupRegistration = null;
-		this.#cleanupParentRegistration = null;
-		this.#triggerState = defaultTriggerState;
-		this.#stateTrigger = null;
-		this.#wasActive = false;
-		this.#normalizing = false;
-		this.#handleKeyDown = (event) => {
-			const isNavigationKey = isMenuNavigationKey(event);
-			const defaultPrevented = event.defaultPrevented;
-			this.#menu?.contentProps.onKeyDown(event);
-			if (this.#parentMenu && (event.key === "ArrowLeft" || event.key === "Escape") && !defaultPrevented) {
-				event.preventDefault();
-				this.#menu?.close("escape");
-			}
-			if (event.key !== "Escape" && isNavigationKey) event.stopPropagation();
-		};
-		this.#handleFocusOut = (event) => {
-			this.#menu?.contentProps.onFocusOut(event);
-		};
-		this.#setTriggerState = (triggerState) => {
-			this.#triggerState = triggerState;
-			if (triggerState.disabled && this.open && this.#parentMenu) this.close("imperative-action");
-			this.#syncTriggerState(this.#findTrigger());
-		};
-	}
-	static {
-		this.tagName = "media-menu-content";
-	}
-	static {
-		this.properties = {
-			open: { type: Boolean },
-			defaultOpen: {
-				type: Boolean,
-				attribute: "default-open"
-			}
-		};
-	}
-	#root;
-	#provider;
-	#core;
-	#generatedId;
-	#context;
-	#menu;
-	#parentMenu;
-	#rootMenu;
-	#ownsMenu;
-	#disconnect;
-	#cleanupRegistration;
-	#cleanupParentRegistration;
-	#triggerState;
-	#stateTrigger;
-	#wasActive;
-	#normalizing;
-	get context() {
-		return this.#context;
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.#normalizing) return;
-		this.#disconnect = new AbortController();
-		applyElementProps(this, {
-			onKeyDown: this.#handleKeyDown,
-			onFocusOut: this.#handleFocusOut
-		}, { signal: this.#disconnect.signal });
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		if (this.#normalizing) return;
-		this.#cleanupMenu();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	openMenu(reason = "imperative-action") {
-		this.#menu?.open(reason);
-	}
-	close(reason = "imperative-action") {
-		this.#menu?.close(reason);
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		if (!this.hasUpdated && this.defaultOpen && !this.open) this.open = true;
-		if (this.#ownsMenu && this.#menu && changed.has("open")) this.#menu.syncOpen(this.open);
-	}
-	update(changed) {
-		super.update(changed);
-		const root = this.#root.value ?? null;
-		if (!root) return;
-		if (!this.id) this.id = this.#generatedId;
-		const trigger = this.#findTrigger();
-		const parentContent = trigger?.closest(MenuContentElement.tagName) ?? null;
-		if (parentContent && !parentContent.context) {
-			this.hidden = true;
-			requestAnimationFrame(() => this.requestUpdate());
-			return;
-		}
-		const parentMenu = parentContent?.context?.menu ?? null;
-		const isSubmenu = parentMenu !== null;
-		if (root.menu !== this.#rootMenu || parentMenu !== this.#parentMenu) {
-			this.#cleanupMenu();
-			this.#rootMenu = root.menu;
-			this.#parentMenu = parentMenu;
-			this.#setupMenu(root, parentMenu);
-		}
-		const menu = this.#menu;
-		if (!menu) return;
-		const input = menu.input.current;
-		this.#core.setInput({
-			...input,
-			isSubmenu
-		});
-		const state = this.#core.getState();
-		const active = !isSubmenu || state.open || state.status === "ending";
-		applyElementProps(this, {
-			...this.#core.getContentAttrs(),
-			hidden: !active
-		});
-		applyStateDataAttrs(this, state, MenuContentDataAttrs);
-		if (trigger) {
-			menu.setTriggerElement(trigger);
-			applyElementProps(trigger, this.#core.getTriggerAttrs(state, active ? this.id : void 0));
-			this.#syncTriggerState(trigger);
-		}
-		if (isSubmenu && active && !this.#wasActive) menu.highlightFirstItem({ preventScroll: true });
-		this.#wasActive = active;
-		this.#context = {
-			core: this.#core,
-			menu,
-			popup: root.popup,
-			state,
-			setTriggerState: this.#setTriggerState
-		};
-		this.#provider.setValue(this.#context);
-		root.popup.sync();
-		this.#normalize();
-	}
-	#setupMenu(root, parentMenu) {
-		if (parentMenu !== null) {
-			this.#ownsMenu = true;
-			this.#menu = createMenu({
-				transition: createTransition(),
-				onOpenChange: (nextOpen, details) => {
-					if (this.dispatchEvent(new CustomEvent("open-change", {
-						bubbles: true,
-						cancelable: true,
-						composed: true,
-						detail: {
-							open: nextOpen,
-							...details
-						}
-					}))) this.open = nextOpen;
-				},
-				closeOnEscape: () => true,
-				closeOnOutsideClick: () => false
-			});
-			this.#menu.setPopupElement(this);
-			this.#cleanupParentRegistration = parentMenu.registerSubmenu(this.#menu);
-			const signal = this.#disconnect?.signal;
-			if (signal) this.#menu.input.subscribe(() => this.requestUpdate(), { signal });
-			this.#menu.syncOpen(this.open);
-		} else {
-			this.#ownsMenu = false;
-			this.#menu = root.menu;
-		}
-		this.#cleanupRegistration = root.popup.registerContent({
-			menu: this.#menu,
-			parent: parentMenu,
-			element: this
-		});
-	}
-	#cleanupMenu() {
-		this.#cleanupRegistration?.();
-		this.#cleanupRegistration = null;
-		this.#cleanupParentRegistration?.();
-		this.#cleanupParentRegistration = null;
-		this.#clearTriggerState();
-		if (this.#ownsMenu) this.#menu?.destroy();
-		this.#menu = null;
-		this.#context = null;
-		this.#rootMenu = null;
-		this.#parentMenu = null;
-		this.#ownsMenu = false;
-		this.#wasActive = false;
-	}
-	#findTrigger() {
-		if (!this.id) return null;
-		return [...this.getRootNode().querySelectorAll("[commandfor], media-menu-item")].find((element) => element.getAttribute("commandfor") === this.id || element.commandfor === this.id) ?? null;
-	}
-	#normalize() {
-		const popup = this.closest("media-menu");
-		if (!popup || this.parentElement === popup) return;
-		this.#normalizing = true;
-		popup.append(this);
-		this.#normalizing = false;
-	}
-	#handleKeyDown;
-	#handleFocusOut;
-	#setTriggerState;
-	#syncTriggerState(trigger) {
-		if (trigger !== this.#stateTrigger) {
-			this.#clearTriggerState();
-			this.#stateTrigger = trigger;
-		}
-		if (!trigger) return;
-		applyElementProps(trigger, {
-			"aria-disabled": this.#triggerState.disabled || isTriggerExplicitlyDisabled(trigger) ? "true" : void 0,
-			"data-availability": this.#triggerState.availability
-		});
-		const hint = trigger.querySelector("[data-part~=\"hint\"]");
-		if (hint && hint.textContent !== this.#triggerState.hint) hint.textContent = this.#triggerState.hint;
-	}
-	#clearTriggerState() {
-		const trigger = this.#stateTrigger;
-		if (!trigger) return;
-		applyElementProps(trigger, {
-			"aria-disabled": isTriggerExplicitlyDisabled(trigger) ? "true" : void 0,
-			"data-availability": void 0
-		});
-		const hint = trigger.querySelector("[data-part~=\"hint\"]");
-		if (hint?.textContent) hint.textContent = "";
-		this.#stateTrigger = null;
-	}
-};
-function isTriggerExplicitlyDisabled(trigger) {
-	return trigger.hasAttribute("disabled") || "disabled" in trigger && trigger.disabled === true;
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-element.js
-var MenuElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.open = MenuCore.defaultProps.open;
-		this.defaultOpen = MenuCore.defaultProps.defaultOpen;
-		this.side = MenuCore.defaultProps.side;
-		this.align = MenuCore.defaultProps.align;
-		this.closeOnEscape = MenuCore.defaultProps.closeOnEscape;
-		this.closeOnOutsideClick = MenuCore.defaultProps.closeOnOutsideClick;
-		this.boundary = "container";
-		this.#core = new MenuCore();
-		this.#provider = new i(this, { context: menuContext });
-		this.#position = new PositionController(this);
-		this.#controlsState = new PlayerController(this, playerContext, selectControls);
-		this.#containerCtx = new s$1(this, {
-			context: containerContext,
-			subscribe: true
-		});
-		this.#popupGroupCtx = new s$1(this, { context: popupGroupContext });
-		this.#menu = null;
-		this.#popup = null;
-		this.#snapshot = null;
-		this.#disconnect = null;
-		this.#triggerAbort = null;
-		this.#currentTrigger = null;
-		this.#releaseControlsLock = null;
-		this.#handleFocusOut = (event) => {
-			this.#menu?.contentProps.onFocusOut(event);
-		};
-	}
-	static {
-		this.tagName = "media-menu";
-	}
-	static {
-		this.properties = {
-			open: { type: Boolean },
-			defaultOpen: {
-				type: Boolean,
-				attribute: "default-open"
-			},
-			side: { type: String },
-			align: { type: String },
-			closeOnEscape: {
-				type: Boolean,
-				attribute: "close-on-escape"
-			},
-			closeOnOutsideClick: {
-				type: Boolean,
-				attribute: "close-on-outside-click"
-			},
-			boundary: { type: String }
-		};
-	}
-	#core;
-	#provider;
-	#position;
-	#controlsState;
-	#containerCtx;
-	#popupGroupCtx;
-	#menu;
-	#popup;
-	#snapshot;
-	#disconnect;
-	#triggerAbort;
-	#currentTrigger;
-	#releaseControlsLock;
-	get menu() {
-		return this.#menu;
-	}
-	get popup() {
-		return this.#popup;
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.setAttribute(POPUP_HOST_ATTR, "");
-		this.#disconnect = new AbortController();
-		this.#popup = createMenuPopup();
-		this.#popup.setElement(this);
-		this.#menu = createMenu({
-			transition: createTransition(),
-			onOpenChange: (nextOpen, details) => {
-				if (this.dispatchEvent(new CustomEvent("open-change", {
-					bubbles: true,
-					cancelable: true,
-					composed: true,
-					detail: {
-						open: nextOpen,
-						...details
-					}
-				}))) this.open = nextOpen;
-			},
-			closeOnEscape: () => this.closeOnEscape,
-			closeOnOutsideClick: () => this.closeOnOutsideClick,
-			group: () => this.#popupGroupCtx.value
-		});
-		this.#menu.setPopupElement(this);
-		applyElementProps(this, { onFocusOut: this.#handleFocusOut }, { signal: this.#disconnect.signal });
-		if (this.#snapshot) this.#snapshot.track(this.#menu.input);
-		else this.#snapshot = new SnapshotController(this, this.#menu.input);
-	}
-	disconnectedCallback() {
-		this.#releaseControlsVisibilityLock();
-		super.disconnectedCallback();
-		this.#position.cleanup();
-		this.#cleanupTrigger();
-		this.#popup?.destroy();
-		this.#popup = null;
-		this.#menu?.destroy();
-		this.#menu = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	close(reason = "imperative-action") {
-		this.#menu?.close(reason);
-	}
-	openMenu(reason = "imperative-action") {
-		this.#menu?.open(reason);
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		if (!this.hasUpdated && this.defaultOpen && !this.open) this.open = true;
-		this.#core.setProps({
-			open: this.open,
-			defaultOpen: this.defaultOpen,
-			side: this.side,
-			align: this.align,
-			closeOnEscape: this.closeOnEscape,
-			closeOnOutsideClick: this.closeOnOutsideClick
-		});
-		if (this.#menu && changed.has("open")) this.#menu.syncOpen(this.open);
-	}
-	update(changed) {
-		super.update(changed);
-		if (!this.#menu || !this.#popup) return;
-		const input = this.#menu.input.current;
-		this.#core.setInput({
-			...input,
-			isSubmenu: false
-		});
-		const state = this.#core.getState();
-		if (state.open) this.#releaseControlsLock ??= this.#controlsState.value?.requestControlsLock() ?? null;
-		else this.#releaseControlsVisibilityLock();
-		const triggerElement = this.#position.findTrigger();
-		this.#syncTrigger(triggerElement);
-		applyElementProps(this, this.#core.getPopupAttrs());
-		applyStateDataAttrs(this, state, MenuPopupDataAttrs);
-		if (state.open) tryShowPopover(this);
-		else tryHidePopover(this);
-		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, this.#core.getTriggerAttrs(state, this.#menu.contentElement?.id));
-		if (!state.open) this.#position.cleanup();
-		else {
-			this.#popup.sync();
-			const positionOptions = getRootPositionOptions(state.side, state.align);
-			if (positionOptions && this.#currentTrigger) this.#position.sync({
-				anchorName: this.id,
-				position: positionOptions,
-				trigger: this.#currentTrigger,
-				boundary: this.boundary,
-				container: this.#containerCtx.value?.container ?? null,
-				cssVars: MenuPositioningCSSVars,
-				trackResize: false,
-				onSideChange: (side) => this.setAttribute(MenuPopupDataAttrs.side, side)
-			});
-		}
-		this.#provider.setValue({
-			core: this.#core,
-			menu: this.#menu,
-			popup: this.#popup,
-			state,
-			setTriggerState: () => {}
-		});
-	}
-	#releaseControlsVisibilityLock() {
-		this.#releaseControlsLock?.();
-		this.#releaseControlsLock = null;
-	}
-	#handleFocusOut;
-	#syncTrigger(triggerElement) {
-		if (triggerElement === this.#currentTrigger) return;
-		this.#position.cleanup();
-		this.#cleanupTrigger();
-		this.#currentTrigger = triggerElement;
-		this.#menu?.setTriggerElement(triggerElement);
-		if (triggerElement && this.#menu) {
-			this.#triggerAbort = new AbortController();
-			applyElementProps(triggerElement, this.#menu.triggerProps, { signal: this.#triggerAbort.signal });
-		}
-	}
-	#cleanupTrigger() {
-		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, {
-			"aria-expanded": void 0,
-			"aria-haspopup": void 0,
-			"aria-controls": void 0
-		});
-		this.#triggerAbort?.abort();
-		this.#triggerAbort = null;
-		this.#currentTrigger = null;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-group-element.js
-var MenuGroupElement = class extends UIElement {
-	static {
-		this.tagName = "media-menu-group";
-	}
-	#group = new MenuGroupController(this);
-	update(_changed) {
-		super.update(_changed);
-		this.#group.applyProps();
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-group-label-element.js
-var idCounter = 0;
-var MenuGroupLabelElement = class extends UIElement {
-	static {
-		this.tagName = "media-menu-group-label";
-	}
-	#groupCtx = new s$1(this, {
-		context: menuGroupContext,
-		subscribe: true
-	});
-	#generatedId = `vjs-menu-group-label-${idCounter++}`;
-	#cleanupRegistration = null;
-	#registeredId = null;
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#cleanupRegistration?.();
-		this.#cleanupRegistration = null;
-		this.#registeredId = null;
-	}
-	update(_changed) {
-		super.update(_changed);
-		if (!this.id) this.id = this.#generatedId;
-		this.#registerLabel();
-	}
-	#registerLabel() {
-		const groupCtx = this.#groupCtx.value;
-		if (!groupCtx) {
-			this.#cleanupRegistration?.();
-			this.#cleanupRegistration = null;
-			this.#registeredId = null;
-			return;
-		}
-		if (this.#registeredId === this.id) return;
-		this.#cleanupRegistration?.();
-		this.#registeredId = this.id;
-		this.#cleanupRegistration = groupCtx.registerLabel(this.id);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-item-element.js
-var MenuItemElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.disabled = false;
-		this.commandfor = void 0;
-		this.#ctx = new s$1(this, {
-			context: menuContext,
-			subscribe: true
-		});
-		this.#disconnect = null;
-		this.#registeredMenu = null;
-		this.#cleanupRegistration = null;
-	}
-	static {
-		this.tagName = "media-menu-item";
-	}
-	static {
-		this.properties = {
-			disabled: { type: Boolean },
-			commandfor: { type: String }
-		};
-	}
-	#ctx;
-	#disconnect;
-	#registeredMenu;
-	#cleanupRegistration;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#cleanupRegistration?.();
-		this.#cleanupRegistration = null;
-		this.#registeredMenu = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (!ctx || !this.#disconnect) return;
-		if (this.#registeredMenu !== ctx.menu) {
-			this.#cleanupRegistration?.();
-			this.#registeredMenu = ctx.menu;
-			this.#cleanupRegistration = ctx.menu.registerItem(this);
-			applyElementProps(this, {
-				onClick: (event) => {
-					const currentCtx = this.#ctx.value;
-					if (!currentCtx || this.#isDisabled()) return;
-					const target = this.commandfor;
-					if (target) this.#openSubmenu(target);
-					else {
-						const select = new CustomEvent("select", {
-							bubbles: true,
-							cancelable: true
-						});
-						if (!this.dispatchEvent(select)) {
-							event.preventDefault();
-							return;
-						}
-						completeMenuItemSelection(currentCtx.menu);
-					}
-					event.preventDefault();
-				},
-				onKeyDown: (event) => {
-					if (!this.#ctx.value || this.#isDisabled() || event.key !== "ArrowRight") return;
-					const target = this.commandfor;
-					if (!target) return;
-					this.#openSubmenu(target);
-					event.preventDefault();
-				},
-				onPointerenter: () => {
-					const currentCtx = this.#ctx.value;
-					if (!this.#isDisabled()) currentCtx?.menu.highlight(this, {
-						focus: false,
-						pointer: true
-					});
-				}
-			}, { signal: this.#disconnect.signal });
-		}
-		const hasSubmenu = Boolean(this.commandfor);
-		applyElementProps(this, {
-			role: "menuitem",
-			"aria-disabled": this.#isDisabled() ? "true" : void 0,
-			...hasSubmenu && {
-				"aria-haspopup": "menu",
-				"aria-expanded": "false",
-				"data-has-submenu": ""
-			}
-		});
-	}
-	#openSubmenu(id) {
-		this.getRootNode().querySelector(`#${CSS.escape(id)}`)?.openMenu?.("click");
-	}
-	#isDisabled() {
-		return this.disabled || this.getAttribute("aria-disabled") === "true";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/menu/menu-separator-element.js
-var MenuSeparatorElement = class extends UIElement {
-	static {
-		this.tagName = "media-menu-separator";
-	}
-	update(_changed) {
-		super.update(_changed);
-		applyElementProps(this, { role: "separator" });
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/input-indicator/input-indicator-element.js
-var InputIndicatorElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.player = new PlayerController(this, playerContext);
-		this.container = new s$1(this, {
-			context: containerContext,
-			callback: () => this.#reconnect(),
-			subscribe: true
-		});
-		this.#disconnect = null;
-		this.#inputActionUnsubscribe = null;
-		this.#visibilityUnsubscribe = null;
-		this.#visibilityHandle = null;
-		this.#lastGeneration = 0;
-		this.#snapshot = null;
-	}
-	get options() {
-		return {};
-	}
-	#disconnect;
-	#inputActionUnsubscribe;
-	#visibilityUnsubscribe;
-	#visibilityHandle;
-	#lastGeneration;
-	#snapshot;
-	#getVisibilityHandle() {
-		return this.#visibilityHandle ??= { close: () => this.core.close() };
-	}
-	#payloadSnapshot() {
-		return this.#snapshot ?? this.core.state.current;
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#snapshot = this.core.state.current;
-		this.#disconnect = new AbortController();
-		this.core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
-		this.transition.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
-		this.hidden = true;
-		this.#reconnect();
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#inputActionUnsubscribe?.();
-		this.#visibilityUnsubscribe?.();
-		this.#inputActionUnsubscribe = null;
-		this.#visibilityUnsubscribe = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	destroyCallback() {
-		this.#inputActionUnsubscribe?.();
-		this.#visibilityUnsubscribe?.();
-		this.core.destroy();
-		this.transition.destroy();
-		this.liveIndicator.remove();
-		super.destroyCallback();
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		this.syncCoreProps();
-	}
-	update(changed) {
-		super.update(changed);
-		this.#syncTransition();
-		const currentState = this.core.state.current;
-		const transitionState = this.transition.state.current;
-		if (!isIndicatorPresent(currentState, transitionState)) {
-			this.liveIndicator.remove();
-			return;
-		}
-		const state = getRenderedIndicatorState(currentState, this.#payloadSnapshot(), transitionState);
-		this.liveIndicator.render(state);
-	}
-	#syncTransition() {
-		const currentState = this.core.state.current;
-		if (currentState.open) {
-			this.#snapshot = currentState;
-			if (this.#lastGeneration !== currentState.generation) {
-				this.#lastGeneration = currentState.generation;
-				const transitionState = this.transition.state.current;
-				if (!transitionState.active || this.options.replayOnUpdate !== false) this.transition.open(this.liveIndicator.element);
-				else if (transitionState.status === "ending") this.transition.cancel();
-			}
-			return;
-		}
-		const { active, status } = this.transition.state.current;
-		if (active && status !== "ending") this.transition.close(this.liveIndicator.element);
-	}
-	#reconnect() {
-		if (!this.container) return;
-		this.#inputActionUnsubscribe?.();
-		this.#visibilityUnsubscribe?.();
-		this.#inputActionUnsubscribe = null;
-		this.#visibilityUnsubscribe = null;
-		const container = this.container.value?.container;
-		if (!container) return;
-		const visibility = getIndicatorVisibilityCoordinator(container);
-		const visibilityHandle = this.#getVisibilityHandle();
-		this.#visibilityUnsubscribe = visibility.register(visibilityHandle);
-		this.#inputActionUnsubscribe = subscribeToInputActions(container, (event) => {
-			if (this.core.processEvent(event, getMediaSnapshot(this.player.value))) visibility.show(visibilityHandle);
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/input-indicator/live-indicator.js
-var LiveIndicator = class {
-	#host;
-	#dataAttrs;
-	#render;
-	constructor(options) {
-		this.#host = options.host;
-		this.#dataAttrs = options.dataAttrs;
-		this.#render = options.render;
-	}
-	get element() {
-		return this.#host;
-	}
-	render(state) {
-		this.#host.hidden = false;
-		applyStateDataAttrs(this.#host, state, this.#dataAttrs);
-		this.#render(this.#host, state);
-		return this.#host;
-	}
-	remove() {
-		this.#host.hidden = true;
-		for (const key in this.#dataAttrs) {
-			const name = this.#dataAttrs[key];
-			if (name) this.#host.removeAttribute(name);
-		}
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/seek-indicator/seek-indicator-element.js
-var SeekIndicatorElement = class extends InputIndicatorElement {
-	static {
-		this.tagName = "media-seek-indicator";
-	}
-	static {
-		this.properties = { closeDelay: {
-			type: Number,
-			attribute: "close-delay"
-		} };
-	}
-	#core = new SeekIndicatorCore();
-	#transition = createTransition();
-	#liveIndicator = new LiveIndicator({
-		host: this,
-		dataAttrs: SeekIndicatorDataAttrs,
-		render: renderSeekIndicator
-	});
-	get core() {
-		return this.#core;
-	}
-	get transition() {
-		return this.#transition;
-	}
-	get liveIndicator() {
-		return this.#liveIndicator;
-	}
-	syncCoreProps() {
-		this.#core.setProps({ closeDelay: this.closeDelay });
-	}
-};
-function renderSeekIndicator(element, state) {
-	const value = element.querySelector("media-seek-indicator-value");
-	if (!value) return;
-	value.textContent = getSeekIndicatorDisplayValue(state);
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/seek-indicator/seek-indicator-value-element.js
-var SeekIndicatorValueElement = class extends UIElement {
-	static {
-		this.tagName = "media-seek-indicator-value";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-buffer-element.js
-var SliderBufferElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: sliderContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-slider-buffer";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-fill-element.js
-var SliderFillElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: sliderContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-slider-fill";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-preview-element.js
-var SliderPreviewElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.overflow = "clamp";
-		this.#ctx = new s$1(this, {
-			context: sliderContext,
-			subscribe: true
-		});
-		this.#stopObservingResize = null;
-		this.#width = 0;
-	}
-	static {
-		this.tagName = "media-slider-preview";
-	}
-	static {
-		this.properties = { overflow: { type: String } };
-	}
-	#ctx;
-	#stopObservingResize;
-	#width;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#stopObservingResize = observeResize(this, ([entry]) => {
-			this.#width = entry.contentRect.width;
-			this.#applyPosition();
-		});
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#stopObservingResize?.();
-		this.#stopObservingResize = null;
-	}
-	#applyPosition() {
-		applyStyles(this, getSliderPreviewStyle(this.#width, this.overflow));
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
-		this.#applyPosition();
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-thumb-element.js
-var SliderThumbElement = class extends UIElement {
-	static {
-		this.tagName = "media-slider-thumb";
-	}
-	#ctx = new s$1(this, {
-		context: sliderContext,
-		subscribe: true
-	});
-	#disconnect = null;
-	#thumbPropsApplied = false;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-		this.#thumbPropsApplied = false;
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-		this.#thumbPropsApplied = false;
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (!ctx) return;
-		if (!this.#thumbPropsApplied && this.#disconnect) {
-			applyElementProps(this, ctx.thumbProps, { signal: this.#disconnect.signal });
-			this.#thumbPropsApplied = true;
-		}
-		applyElementProps(this, ctx.thumbAttrs);
-		applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/thumbnail/thumbnail-element.js
-var SHADOW_CSS = `\
-:host {
-  display: inline-block;
-  overflow: hidden;
-}
-img {
-  display: block;
-}`;
-var ThumbnailElement = class extends UIElement {
-	static {
-		this.tagName = "media-thumbnail";
-	}
-	static {
-		this.properties = {
-			time: { type: Number },
-			crossOrigin: {
-				type: String,
-				attribute: "crossorigin"
-			},
-			loading: { type: String },
-			fetchPriority: {
-				type: String,
-				attribute: "fetchpriority"
-			}
-		};
-	}
-	#core;
-	#img;
-	#textTracks;
-	#thumbnails;
-	#externalThumbnails;
-	#lastTextTrack;
-	#api;
-	constructor() {
-		super();
-		this.time = 0;
-		this.#core = new ThumbnailCore();
-		this.#img = document.createElement("img");
-		this.#textTracks = new PlayerController(this, playerContext, selectTextTrack);
-		this.#thumbnails = [];
-		this.#api = null;
-		const shadow = this.attachShadow({ mode: "open" });
-		const style = document.createElement("style");
-		style.textContent = SHADOW_CSS;
-		shadow.appendChild(style);
-		this.#img.alt = "";
-		this.#img.setAttribute("part", "img");
-		this.#img.setAttribute("aria-hidden", "true");
-		this.#img.setAttribute("decoding", "async");
-		shadow.appendChild(this.#img);
-	}
-	get thumbnails() {
-		return this.#externalThumbnails;
-	}
-	set thumbnails(value) {
-		this.#externalThumbnails = value;
-		this.requestUpdate();
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#api = createThumbnail({
-			getContainer: () => this,
-			getImg: () => this.#img,
-			onStateChange: () => this.requestUpdate()
-		});
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-	}
-	destroyCallback() {
-		this.#api?.destroy();
-		super.destroyCallback();
-	}
-	update(changed) {
-		super.update(changed);
-		const textTrack = this.#textTracks.value;
-		if (this.#externalThumbnails) this.#thumbnails = this.#externalThumbnails;
-		else if (textTrack !== this.#lastTextTrack) {
-			this.#lastTextTrack = textTrack;
-			this.#thumbnails = textTrack && textTrack.thumbnailCues.length > 0 ? mapCuesToThumbnails(textTrack.thumbnailCues, textTrack.thumbnailTrackSrc ?? void 0) : [];
-		}
-		const thumbnail = this.#core.findActiveThumbnail(this.#thumbnails, this.time);
-		applyElementProps(this.#img, {
-			crossorigin: this.#resolveCrossOrigin(textTrack),
-			loading: this.loading,
-			fetchpriority: this.fetchPriority
-		});
-		this.#api?.updateSrc(thumbnail?.url);
-		if (!thumbnail) {
-			this.#img.removeAttribute("src");
-			this.#resetStyles();
-			const state = this.#core.getState(false, false, void 0);
-			applyElementProps(this, this.#core.getAttrs(state));
-			applyStateDataAttrs(this, state, ThumbnailDataAttrs);
-			return;
-		}
-		if (this.#img.getAttribute("src") !== thumbnail.url) this.#img.src = thumbnail.url;
-		const api = this.#api;
-		const state = this.#core.getState(api?.loading ?? false, api?.error ?? false, thumbnail);
-		applyElementProps(this, this.#core.getAttrs(state));
-		applyStateDataAttrs(this, state, ThumbnailDataAttrs);
-		if (api?.naturalWidth && api.naturalHeight) {
-			const constraints = api.readConstraints();
-			const result = this.#core.resize(thumbnail, api.naturalWidth, api.naturalHeight, constraints);
-			if (result) this.#applyResize(result);
-		}
-	}
-	#resolveCrossOrigin(textTrack) {
-		if (isNull(this.crossOrigin)) return void 0;
-		if (!isUndefined(this.crossOrigin)) return this.crossOrigin;
-		if (this.#externalThumbnails) return void 0;
-		return textTrack?.thumbnailTrackCrossOrigin ?? void 0;
-	}
-	#applyResize(result) {
-		this.style.width = `${result.containerWidth}px`;
-		this.style.height = `${result.containerHeight}px`;
-		const imgStyle = this.#img.style;
-		imgStyle.width = `${result.imageWidth}px`;
-		imgStyle.height = `${result.imageHeight}px`;
-		imgStyle.maxWidth = "none";
-		imgStyle.transform = result.offsetX || result.offsetY ? `translate(-${result.offsetX}px, -${result.offsetY}px)` : "";
-	}
-	#resetStyles() {
-		this.style.width = "";
-		this.style.height = "";
-		const imgStyle = this.#img.style;
-		imgStyle.width = "";
-		imgStyle.height = "";
-		imgStyle.maxWidth = "";
-		imgStyle.transform = "";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-thumbnail-element.js
-var SliderThumbnailElement = class extends ThumbnailElement {
-	static {
-		this.tagName = "media-slider-thumbnail";
-	}
-	#ctx = new s$1(this, {
-		context: sliderContext,
-		subscribe: true
-	});
-	update(changed) {
-		const ctx = this.#ctx.value;
-		if (ctx) this.time = ctx.pointerValue;
-		super.update(changed);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-track-element.js
-var SliderTrackElement = class extends ContextPartElement {
-	constructor(..._args) {
-		super(..._args);
-		this.consumer = new s$1(this, {
-			context: sliderContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-slider-track";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/slider/slider-value-element.js
-var SliderValueElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.type = "current";
-		this.#ctx = new s$1(this, {
-			context: sliderContext,
-			subscribe: true
-		});
-	}
-	static {
-		this.tagName = "media-slider-value";
-	}
-	static {
-		this.properties = { type: { type: String } };
-	}
-	#ctx;
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("aria-live", "off");
-	}
-	update(_changed) {
-		super.update(_changed);
-		const ctx = this.#ctx.value;
-		if (!ctx) return;
-		const value = this.type === "pointer" ? ctx.pointerValue : ctx.state.value;
-		this.textContent = ctx.formatValue ? ctx.formatValue(value, this.type) : String(Math.round(value));
-		applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/status-announcer/status-announcer-element.js
-var StatusAnnouncerElement = class extends UIElement {
-	static {
-		this.tagName = "media-status-announcer";
-	}
-	static {
-		this.properties = { closeDelay: {
-			type: Number,
-			attribute: "close-delay"
-		} };
-	}
-	#i18n = new I18nController(this, i18nContext);
-	#core = new StatusAnnouncerCore();
-	#storeUnsubscribe = null;
-	#player = new s$1(this, {
-		context: playerContext,
-		callback: (store) => this.#reconnect(store),
-		subscribe: true
-	});
-	#container = new s$1(this, {
-		context: containerContext,
-		subscribe: true
-	});
-	#disconnect = null;
-	#liveText = null;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.setAttribute("role", "status");
-		this.#ensureLiveText();
-		this.#disconnect = new AbortController();
-		this.#core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
-		this.#reconnect();
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#storeUnsubscribe?.();
-		this.#storeUnsubscribe = null;
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	destroyCallback() {
-		this.#storeUnsubscribe?.();
-		this.#core.destroy();
-		super.destroyCallback();
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		this.#core.setProps({
-			closeDelay: this.closeDelay,
-			labels: createStatusAnnouncerLabels(this.#i18n.value, this.#i18n.locale),
-			shouldAnnounce: () => shouldAnnounceStatusChange(this.#container.value?.container)
-		});
-	}
-	update(changed) {
-		super.update(changed);
-		const label = this.#core.state.current.label;
-		const liveText = this.#ensureLiveText();
-		if (label === null) liveText.replaceChildren();
-		else liveText.replaceChildren(document.createTextNode(label));
-	}
-	#reconnect(store = this.#player.value) {
-		this.#storeUnsubscribe?.();
-		this.#storeUnsubscribe = null;
-		if (!store) {
-			this.#core.resetSnapshot();
-			return;
-		}
-		this.#storeUnsubscribe = subscribeToStatusAnnouncer(store, this.#core);
-	}
-	#ensureLiveText() {
-		if (this.#liveText?.isConnected) return this.#liveText;
-		const existing = this.querySelector("[data-status-announcer-content]");
-		this.#liveText = existing ?? document.createElement("span");
-		this.#liveText.setAttribute("data-status-announcer-content", "");
-		if (!existing) this.append(this.#liveText);
-		return this.#liveText;
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/status-indicator/status-indicator-element.js
-var StatusIndicatorElement = class extends InputIndicatorElement {
-	static {
-		this.tagName = "media-status-indicator";
-	}
-	static {
-		this.properties = {
-			actions: { type: String },
-			closeDelay: {
-				type: Number,
-				attribute: "close-delay"
-			}
-		};
-	}
-	#i18n = new I18nController(this, i18nContext);
-	#core = new StatusIndicatorCore();
-	#transition = createTransition();
-	#liveIndicator = new LiveIndicator({
-		host: this,
-		dataAttrs: StatusIndicatorDataAttrs,
-		render: renderStatusIndicator
-	});
-	#options = { replayOnUpdate: false };
-	get core() {
-		return this.#core;
-	}
-	get transition() {
-		return this.#transition;
-	}
-	get liveIndicator() {
-		return this.#liveIndicator;
-	}
-	get options() {
-		return this.#options;
-	}
-	syncCoreProps() {
-		this.#core.setProps({
-			actions: parseActions(this.actions),
-			closeDelay: this.closeDelay,
-			labels: createInputIndicatorLabels(this.#i18n.value)
-		});
-	}
-};
-function parseActions(actions) {
-	return actions?.split(/[\s,]+/).filter(Boolean);
-}
-function renderStatusIndicator(element, state) {
-	const value = element.querySelector("media-status-indicator-value");
-	if (!value) return;
-	value.textContent = getStatusIndicatorDisplayValue(state);
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/status-indicator/status-indicator-value-element.js
-var StatusIndicatorValueElement = class extends UIElement {
-	static {
-		this.tagName = "media-status-indicator-value";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time/time-element.js
-var TimeElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.type = TimeCore.defaultProps.type;
-		this.negativeSign = TimeCore.defaultProps.negativeSign;
-		this.label = "";
-		this.toggle = TimeCore.defaultProps.toggle;
-		this.#core = new TimeCore();
-		this.#state = new PlayerController(this, playerContext, selectTime);
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#signSpan = document.createElement("span");
-		this.#textNode = new Text();
-		this.#disconnect = null;
-		this.#listening = false;
-		this.#activeType = TimeCore.defaultProps.type;
-		this.#handleClick = (event) => {
-			if (event.defaultPrevented || !this.toggle || !this.#state.value) return;
-			this.#toggleType();
-		};
-		this.#handleKeyDown = (event) => {
-			if (event.defaultPrevented || !isInteractiveActivation(event)) return;
-			if (!this.toggle || !this.#state.value) return;
-			event.preventDefault();
-			if (event.repeat) return;
-			this.#toggleType();
-		};
-	}
-	static {
-		this.tagName = "media-time";
-	}
-	static {
-		this.properties = {
-			type: { type: String },
-			negativeSign: {
-				type: String,
-				attribute: "negative-sign"
-			},
-			label: { type: String },
-			toggle: { type: Boolean }
-		};
-	}
-	#core;
-	#state;
-	#i18n;
-	#signSpan;
-	#textNode;
-	#disconnect;
-	#listening;
-	#activeType;
-	connectedCallback() {
-		super.connectedCallback();
-		this.#disconnect = new AbortController();
-		this.#syncListeners();
-		if (!this.#signSpan.parentNode) {
-			this.#signSpan.setAttribute("aria-hidden", "true");
-			this.#signSpan.hidden = true;
-			this.append(this.#signSpan, this.#textNode);
-		}
-	}
-	disconnectedCallback() {
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-		this.#listening = false;
-	}
-	willUpdate(changed) {
-		super.willUpdate(changed);
-		if (changed.has("type") || changed.has("toggle")) this.#activeType = this.type;
-	}
-	update(changed) {
-		super.update(changed);
-		if (changed.has("toggle")) this.#syncListeners();
-		const media = this.#state.value;
-		if (!media) {
-			this.#clearAttrs();
-			return;
-		}
-		this.#core.setProps({
-			type: this.toggle ? this.#activeType : this.type,
-			negativeSign: this.negativeSign,
-			label: this.label,
-			toggle: this.toggle
-		});
-		this.#core.setMedia(media);
-		this.#core.setFormatLocale(this.#i18n.locale);
-		const state = this.#core.getState();
-		this.#signSpan.hidden = !state.negative;
-		this.#signSpan.textContent = state.negative ? this.negativeSign : "";
-		this.#textNode.textContent = state.text;
-		const attrs = this.#core.getAttrs(state, this.type);
-		const label = translateText(attrs["aria-label"], this.#i18n.value, this.#getLabelParams(state));
-		const description = attrs["aria-description"] ? translateText(attrs["aria-description"], this.#i18n.value) : void 0;
-		applyElementProps(this, {
-			"aria-label": label,
-			"aria-description": description,
-			role: this.toggle ? attrs.role : "time",
-			tabIndex: attrs.tabIndex,
-			datetime: this.toggle ? void 0 : state.datetime
-		});
-		applyStateDataAttrs(this, state, TimeDataAttrs);
-	}
-	#getLabelParams(state) {
-		if (!this.#core.getLabelParams(state)) return void 0;
-		const duration = formatTimeAsPhrase(Math.abs(state.seconds), { locale: this.#i18n.locale });
-		const text = {
-			current: elapsedSuffixText,
-			duration: durationSuffixText,
-			remaining: remainingSuffixText
-		}[state.type];
-		return { duration: translateText(text, this.#i18n.value, { duration }) };
-	}
-	#handleClick;
-	#handleKeyDown;
-	#toggleType() {
-		if (this.type === "current") this.#activeType = this.#activeType === "remaining" ? "current" : "remaining";
-		else this.#activeType = this.#activeType === "duration" ? "remaining" : "duration";
-		this.requestUpdate();
-	}
-	#syncListeners() {
-		if (!this.toggle || !this.#disconnect || this.#listening) return;
-		this.#listening = true;
-		applyElementProps(this, {
-			onClick: this.#handleClick,
-			onKeyDown: this.#handleKeyDown
-		}, { signal: this.#disconnect.signal });
-	}
-	#clearAttrs() {
-		applyElementProps(this, {
-			"aria-label": void 0,
-			"aria-description": void 0,
-			role: void 0,
-			tabIndex: void 0,
-			datetime: void 0,
-			"data-type": void 0
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time/time-group-element.js
-var TimeGroupElement = class extends UIElement {
-	static {
-		this.tagName = "media-time-group";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time/time-separator-element.js
-var TimeSeparatorElement = class extends UIElement {
-	static {
-		this.tagName = "media-time-separator";
-	}
-	connectedCallback() {
-		super.connectedCallback();
-		this.setAttribute("aria-hidden", "true");
-		if (!this.textContent?.trim()) this.textContent = "/";
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/time-slider/time-slider-element.js
-var TimeSliderElement = class extends UIElement {
-	constructor(..._args) {
-		super(..._args);
-		this.label = "";
-		this.changeThrottle = TimeSliderCore.defaultProps.changeThrottle;
-		this.step = TimeSliderCore.defaultProps.step;
-		this.largeStep = TimeSliderCore.defaultProps.largeStep;
-		this.orientation = TimeSliderCore.defaultProps.orientation;
-		this.disabled = TimeSliderCore.defaultProps.disabled;
-		this.thumbAlignment = TimeSliderCore.defaultProps.thumbAlignment;
-		this.pauseOnDrag = TimeSliderCore.defaultProps.pauseOnDrag;
-		this.#core = new TimeSliderCore();
-		this.#controlsState = new PlayerController(this, playerContext, selectControls);
-		this.#provider = new i(this, { context: sliderContext });
-		this.#timeState = new PlayerController(this, playerContext, selectTime);
-		this.#bufferState = new PlayerController(this, playerContext, selectBuffer);
-		this.#playbackState = new PlayerController(this, playerContext, selectPlayback);
-		this.#i18n = new I18nController(this, i18nContext);
-		this.#slider = null;
-		this.#disconnect = null;
-		this.#releaseControlsLock = null;
-	}
-	static {
-		this.tagName = "media-time-slider";
-	}
-	static {
-		this.properties = {
-			label: { type: String },
-			changeThrottle: {
-				type: Number,
-				attribute: "change-throttle"
-			},
-			step: { type: Number },
-			largeStep: {
-				type: Number,
-				attribute: "large-step"
-			},
-			orientation: { type: String },
-			disabled: { type: Boolean },
-			thumbAlignment: {
-				type: String,
-				attribute: "thumb-alignment"
-			},
-			pauseOnDrag: {
-				type: Boolean,
-				attribute: "pause-on-drag"
-			}
-		};
-	}
-	#core;
-	#controlsState;
-	#provider;
-	#timeState;
-	#bufferState;
-	#playbackState;
-	#i18n;
-	#slider;
-	#disconnect;
-	#releaseControlsLock;
-	connectedCallback() {
-		super.connectedCallback();
-		if (this.destroyed) return;
-		this.#disconnect = new AbortController();
-		const signal = this.#disconnect.signal;
-		this.#slider = createSlider({
-			getElement: () => this,
-			getThumbElement: () => this.querySelector("media-slider-thumb"),
-			getOrientation: () => this.orientation,
-			isDisabled: () => this.disabled || !this.#timeState.value,
-			getPercent: () => {
-				const media = this.#timeState.value;
-				if (!media) return 0;
-				return this.#core.percentFromValue(media.currentTime);
-			},
-			getStepPercent: () => this.#core.getStepPercent(),
-			getLargeStepPercent: () => this.#core.getLargeStepPercent(),
-			onValueCommit: (percent) => {
-				const media = this.#timeState.value;
-				if (media) media.seek(this.#core.rawValueFromPercent(percent));
-			},
-			changeThrottle: this.changeThrottle,
-			onDragStart: () => {
-				this.#releaseControlsLock ??= this.#controlsState.value?.requestControlsLock() ?? null;
-				this.#core.startDrag(this.#playbackState.value);
-				this.dispatchEvent(new CustomEvent("drag-start", { bubbles: true }));
-			},
-			onDragEnd: () => {
-				this.#releaseControlsVisibilityLock();
-				this.#core.endDrag(this.#playbackState.value);
-				this.dispatchEvent(new CustomEvent("drag-end", { bubbles: true }));
-			},
-			adjustPercent: (raw, thumbSize, trackSize) => this.#core.adjustPercentForAlignment(raw, thumbSize, trackSize),
-			onResize: () => this.requestUpdate()
-		});
-		applyElementProps(this, this.#slider.rootProps, { signal });
-		applyStyles(this, this.#slider.rootStyle);
-		this.#slider.input.subscribe(() => this.requestUpdate(), { signal });
-	}
-	disconnectedCallback() {
-		this.#releaseControlsVisibilityLock();
-		this.#resumeIfDragPaused();
-		super.disconnectedCallback();
-		this.#disconnect?.abort();
-		this.#disconnect = null;
-	}
-	destroyCallback() {
-		this.#releaseControlsVisibilityLock();
-		this.#resumeIfDragPaused();
-		this.#slider?.destroy();
-		super.destroyCallback();
-	}
-	#resumeIfDragPaused() {
-		this.#core.endDrag(this.#playbackState.value);
-	}
-	#releaseControlsVisibilityLock() {
-		this.#releaseControlsLock?.();
-		this.#releaseControlsLock = null;
-	}
-	willUpdate(_changed) {
-		super.willUpdate(_changed);
-		this.#core.setProps({
-			label: this.label,
-			changeThrottle: this.changeThrottle,
-			step: this.step,
-			largeStep: this.largeStep,
-			orientation: this.orientation,
-			disabled: this.disabled,
-			thumbAlignment: this.thumbAlignment,
-			pauseOnDrag: this.pauseOnDrag
-		});
-		this.#core.setFormatLocale(this.#i18n.locale);
-	}
-	update(_changed) {
-		super.update(_changed);
-		if (!this.#slider) return;
-		const time = this.#timeState.value;
-		const buffer = this.#bufferState.value;
-		if (!time) return;
-		this.#core.setInput(this.#slider.input.current);
-		const media = {
-			...time,
-			...buffer ?? {
-				buffered: [],
-				seekable: []
-			}
-		};
-		this.#core.setMedia(media);
-		const state = this.#core.getState();
-		const cssVars = getTimeSliderCSSVars(this.#slider.adjustForAlignment(state));
-		const thumbAttrs = this.#core.getAttrs(state);
-		applyStyles(this, cssVars);
-		applyStateDataAttrs(this, state, TimeSliderDataAttrs);
-		this.#provider.setValue({
-			state,
-			stateAttrMap: TimeSliderDataAttrs,
-			pointerValue: this.#core.rawValueFromPercent(state.pointerPercent),
-			thumbAttrs: {
-				...thumbAttrs,
-				"aria-label": translateText(thumbAttrs["aria-label"], this.#i18n.value),
-				"aria-valuetext": translateText(thumbAttrs["aria-valuetext"], this.#i18n.value, this.#core.getValueTextParams(state))
-			},
-			thumbProps: this.#slider.thumbProps,
-			formatValue: (value) => formatTime(value, state.duration, { locale: this.#i18n.locale })
-		});
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/tooltip/tooltip-label-element.js
+//#region node_modules/@videojs/html/dist/default/ui/tooltip/label.js
 function hasAuthoredContent(host) {
 	return Array.from(host.childNodes).some((node) => !!node.textContent?.trim());
 }
@@ -18859,7 +16686,7 @@ var TooltipLabelElement = class TooltipLabelElement extends UIElement {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/tooltip/tooltip-shortcut-element.js
+//#region node_modules/@videojs/html/dist/default/ui/tooltip/shortcut.js
 var TooltipShortcutElement = class TooltipShortcutElement extends UIElement {
 	static {
 		this.tagName = "media-tooltip-shortcut";
@@ -18881,10 +16708,7 @@ var TooltipShortcutElement = class TooltipShortcutElement extends UIElement {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/tooltip/context.js
-var tooltipGroupContext = n(Symbol("@videojs/tooltip-group"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/tooltip/tooltip-element.js
+//#region node_modules/@videojs/html/dist/default/ui/tooltip/element.js
 function isLabelTrigger(el) {
 	return "$state" in el;
 }
@@ -19078,103 +16902,256 @@ var TooltipElement = class extends UIElement {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/tooltip/tooltip-group-element.js
-var TooltipGroupElement = class extends UIElement {
+//#region node_modules/@videojs/html/dist/default/define/ui/tooltip.js
+safeDefine(TooltipElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/tooltip-label.js
+safeDefine(TooltipLabelElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/tooltip-shortcut.js
+safeDefine(TooltipShortcutElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/mute-button/element.js
+var MuteButtonElement = class extends MediaButtonElement {
 	constructor(..._args) {
 		super(..._args);
-		this.delay = TooltipGroupCore.defaultProps.delay;
-		this.closeDelay = TooltipGroupCore.defaultProps.closeDelay;
-		this.timeout = TooltipGroupCore.defaultProps.timeout;
-		this.#core = new TooltipGroupCore();
-		this.#provider = new i(this, {
-			context: tooltipGroupContext,
-			initialValue: this.#core
-		});
+		this.core = new MuteButtonCore();
+		this.stateAttrMap = MuteButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectVolume);
+		this.hotkeyAction = "toggleMuted";
 	}
 	static {
-		this.tagName = "media-tooltip-group";
+		this.tagName = "media-mute-button";
+	}
+	activate(state) {
+		this.core.toggle(state);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/mute-button.js
+safeDefine(MuteButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/popover/element.js
+var PopoverElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.open = PopoverCore.defaultProps.open;
+		this.defaultOpen = PopoverCore.defaultProps.defaultOpen;
+		this.side = PopoverCore.defaultProps.side;
+		this.align = PopoverCore.defaultProps.align;
+		this.modal = PopoverCore.defaultProps.modal;
+		this.closeOnEscape = PopoverCore.defaultProps.closeOnEscape;
+		this.closeOnOutsideClick = PopoverCore.defaultProps.closeOnOutsideClick;
+		this.openOnHover = PopoverCore.defaultProps.openOnHover;
+		this.delay = PopoverCore.defaultProps.delay;
+		this.closeDelay = PopoverCore.defaultProps.closeDelay;
+		this.boundary = "container";
+		this.#core = new PopoverCore();
+		this.#containerCtx = new s$1(this, {
+			context: containerContext,
+			subscribe: true
+		});
+		this.#popupGroupCtx = new s$1(this, { context: popupGroupContext });
+		this.#position = new PositionController(this);
+		this.#popover = null;
+		this.#snapshot = null;
+		this.#disconnect = null;
+		this.#triggerAbort = null;
+		this.#currentTrigger = null;
+	}
+	static {
+		this.tagName = "media-popover";
 	}
 	static {
 		this.properties = {
+			open: { type: Boolean },
+			defaultOpen: {
+				type: Boolean,
+				attribute: "default-open"
+			},
+			side: { type: String },
+			align: { type: String },
+			modal: { type: Boolean },
+			closeOnEscape: {
+				type: Boolean,
+				attribute: "close-on-escape"
+			},
+			closeOnOutsideClick: {
+				type: Boolean,
+				attribute: "close-on-outside-click"
+			},
+			openOnHover: {
+				type: Boolean,
+				attribute: "open-on-hover"
+			},
 			delay: { type: Number },
 			closeDelay: {
 				type: Number,
 				attribute: "close-delay"
 			},
-			timeout: { type: Number }
+			boundary: { type: String }
 		};
 	}
 	#core;
-	#provider;
+	#containerCtx;
+	#popupGroupCtx;
+	#position;
+	#popover;
+	#snapshot;
+	#disconnect;
+	#triggerAbort;
+	#currentTrigger;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.setAttribute(POPUP_HOST_ATTR, "");
+		this.#disconnect = new AbortController();
+		this.#popover = createPopover({
+			transition: createTransition(),
+			onOpenChange: (nextOpen, details) => {
+				this.open = nextOpen;
+				this.dispatchEvent(new CustomEvent("open-change", { detail: {
+					open: nextOpen,
+					...details
+				} }));
+			},
+			closeOnEscape: () => this.closeOnEscape,
+			closeOnOutsideClick: () => this.closeOnOutsideClick,
+			openOnHover: () => this.openOnHover,
+			delay: () => this.delay,
+			closeDelay: () => this.closeDelay,
+			group: () => this.#popupGroupCtx.value
+		});
+		this.#popover.setPopupElement(this);
+		applyElementProps(this, this.#popover.popupProps, { signal: this.#disconnect.signal });
+		if (this.#snapshot) this.#snapshot.track(this.#popover.input);
+		else this.#snapshot = new SnapshotController(this, this.#popover.input);
+	}
+	firstUpdated(changed) {
+		super.firstUpdated(changed);
+		if (this.defaultOpen && !this.open) this.#popover?.open();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	destroyCallback() {
+		this.#cleanupTrigger();
+		this.#popover?.destroy();
+		super.destroyCallback();
+	}
+	close(reason = "imperative-action") {
+		this.#popover?.close(reason);
+	}
+	get triggerElement() {
+		return this.#currentTrigger;
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		this.#core.setProps(this);
+		if (this.#popover && changed.has("open")) {
+			const { active: interactionOpen } = this.#popover.input.current;
+			if (this.open !== interactionOpen) if (this.open) this.#popover.open();
+			else this.#popover.close();
+		}
+	}
 	update(_changed) {
 		super.update(_changed);
-		this.#core.setProps(this);
-		this.#provider.setValue(this.#core);
-	}
-};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/volume-indicator-element.js
-var VolumeIndicatorElement = class extends InputIndicatorElement {
-	static {
-		this.tagName = "media-volume-indicator";
-	}
-	static {
-		this.properties = { closeDelay: {
-			type: Number,
-			attribute: "close-delay"
-		} };
-	}
-	#i18n = new I18nController(this, i18nContext);
-	#core = new VolumeIndicatorCore();
-	#transition = createTransition();
-	#liveIndicator = new LiveIndicator({
-		host: this,
-		dataAttrs: VolumeIndicatorDataAttrs,
-		render: renderVolumeIndicator
-	});
-	#options = { replayOnUpdate: false };
-	get core() {
-		return this.#core;
-	}
-	get transition() {
-		return this.#transition;
-	}
-	get liveIndicator() {
-		return this.#liveIndicator;
-	}
-	get options() {
-		return this.#options;
-	}
-	syncCoreProps() {
-		this.#core.setProps({
-			closeDelay: this.closeDelay,
-			labels: createInputIndicatorLabels(this.#i18n.value)
+		if (!this.#popover) return;
+		const triggerEl = this.#position.findTrigger();
+		this.#syncTrigger(triggerEl);
+		const input = this.#popover.input.current;
+		this.#core.setInput(input);
+		const state = this.#core.getState();
+		applyElementProps(this, this.#core.getPopupAttrs(state));
+		applyStateDataAttrs(this, state, PopoverDataAttrs);
+		if (state.open) tryShowPopover(this);
+		else tryHidePopover(this);
+		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, this.#core.getTriggerAttrs(state, this.id));
+		if (!state.open) {
+			this.#position.cleanup();
+			return;
+		}
+		this.#position.sync({
+			anchorName: this.id,
+			position: {
+				side: state.side,
+				align: state.align
+			},
+			trigger: this.#currentTrigger,
+			boundary: this.boundary,
+			container: this.#containerCtx.value?.container ?? null,
+			onSideChange: (side) => this.setAttribute(PopoverDataAttrs.side, side)
 		});
 	}
-};
-function renderVolumeIndicator(element, state) {
-	const fill = element.querySelector("media-volume-indicator-fill");
-	const value = element.querySelector("media-volume-indicator-value");
-	if (state.fill) fill?.style.setProperty(VolumeIndicatorCSSVars.fill, state.fill);
-	else fill?.style.removeProperty(VolumeIndicatorCSSVars.fill);
-	if (value) value.textContent = getVolumeIndicatorDisplayValue(state);
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/volume-indicator-fill-element.js
-var VolumeIndicatorFillElement = class extends UIElement {
-	static {
-		this.tagName = "media-volume-indicator-fill";
+	#syncTrigger(triggerEl) {
+		if (triggerEl === this.#currentTrigger) return;
+		this.#position.cleanup();
+		this.#cleanupTrigger();
+		this.#currentTrigger = triggerEl;
+		this.#popover?.setTriggerElement(triggerEl);
+		if (triggerEl && this.#popover) {
+			this.#triggerAbort = new AbortController();
+			applyElementProps(triggerEl, this.#popover.triggerProps, { signal: this.#triggerAbort.signal });
+		}
+	}
+	#cleanupTrigger() {
+		if (this.#currentTrigger) applyElementProps(this.#currentTrigger, {
+			"aria-expanded": void 0,
+			"aria-haspopup": void 0,
+			"aria-controls": void 0
+		});
+		this.#triggerAbort?.abort();
+		this.#triggerAbort = null;
+		this.#currentTrigger = null;
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/volume-indicator-value-element.js
-var VolumeIndicatorValueElement = class extends UIElement {
+//#region node_modules/@videojs/html/dist/default/ui/volume-popover/element.js
+var unavailableVolume = {
+	volume: 0,
+	muted: false,
+	volumeAvailability: "unsupported",
+	mutedAvailability: "unsupported",
+	setVolume: () => 0,
+	toggleMuted: () => false
+};
+var VolumePopoverElement = class extends PopoverElement {
 	static {
-		this.tagName = "media-volume-indicator-value";
+		this.tagName = "media-volume-popover";
+	}
+	#core = new VolumePopoverCore();
+	#volume = new PlayerController(this, playerContext, selectVolume);
+	update(changed) {
+		super.update(changed);
+		this.#core.setProps(this);
+		this.#core.setInput({
+			active: this.hasAttribute("data-open"),
+			status: this.hasAttribute("data-starting-style") ? "starting" : this.hasAttribute("data-ending-style") ? "ending" : "idle"
+		});
+		this.#core.setMedia(this.#volume.value ?? unavailableVolume);
+		const state = this.#core.getState();
+		applyStateDataAttrs(this, state, VolumePopoverDataAttrs);
+		this.hidden = state.hidden;
+		if (state.hidden) {
+			this.close();
+			if (this.triggerElement) applyElementProps(this.triggerElement, {
+				"aria-expanded": void 0,
+				"aria-haspopup": void 0,
+				"aria-controls": void 0
+			});
+		}
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/ui/volume-slider/volume-slider-element.js
+//#region node_modules/@videojs/html/dist/default/define/ui/volume-popover.js
+safeDefine(VolumePopoverElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/context.js
+var sliderContext = n(Symbol("@videojs/slider"));
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/volume-slider/element.js
 var VolumeSliderElement = class extends UIElement {
 	constructor(..._args) {
 		super(..._args);
@@ -19247,12 +17224,14 @@ var VolumeSliderElement = class extends UIElement {
 			getLargeStepPercent: () => this.#core.getLargeStepPercent(),
 			onValueChange: setVolume,
 			onValueCommit: setVolume,
-			onDragStart: () => {
+			onPressStart: () => {
 				this.#releaseControlsLock ??= this.#controlsState.value?.requestControlsLock() ?? null;
+			},
+			onPressEnd: () => this.#releaseControlsVisibilityLock(),
+			onDragStart: () => {
 				this.dispatchEvent(new CustomEvent("drag-start", { bubbles: true }));
 			},
 			onDragEnd: () => {
-				this.#releaseControlsVisibilityLock();
 				this.dispatchEvent(new CustomEvent("drag-end", { bubbles: true }));
 			},
 			adjustPercent: (raw, thumbSize, trackSize) => this.#core.adjustPercentForAlignment(raw, thumbSize, trackSize),
@@ -19320,195 +17299,2846 @@ var VolumeSliderElement = class extends UIElement {
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/registration/ui-compounds.js
-function defineMenu() {
-	safeDefine(MenuElement);
-	safeDefine(MenuContentElement);
-	safeDefine(MenuItemElement);
-	safeDefine(MenuGroupLabelElement);
-	safeDefine(MenuSeparatorElement);
-	safeDefine(MenuGroupElement);
-	safeDefine(MenuRadioGroupElement);
-	safeDefine(MenuRadioItemElement);
-	safeDefine(MenuCheckboxItemElement);
-	safeDefine(MenuItemIndicatorElement);
-}
-function defineControls() {
-	safeDefine(ControlsElement);
-	safeDefine(ControlsBackdropElement);
-	safeDefine(ControlsContentElement);
-	safeDefine(ControlsGroupElement);
-}
-function defineDialogParts() {
-	safeDefine(DialogBackdropElement);
-	safeDefine(DialogPopupElement);
-	safeDefine(DialogCloseElement);
-	safeDefine(DialogDescriptionElement);
-	safeDefine(DialogTitleElement);
-}
-function defineErrorDialog() {
-	safeDefine(ErrorDialogElement);
-	defineDialogParts();
-}
-function defineInputIndicators() {
-	safeDefine(StatusAnnouncerElement);
-	safeDefine(StatusIndicatorElement);
-	safeDefine(StatusIndicatorValueElement);
-	safeDefine(VolumeIndicatorElement);
-	safeDefine(VolumeIndicatorFillElement);
-	safeDefine(VolumeIndicatorValueElement);
-	safeDefine(SeekIndicatorElement);
-	safeDefine(SeekIndicatorValueElement);
-}
-function defineSliderParts() {
-	safeDefine(SliderFillElement);
-	safeDefine(SliderPreviewElement);
-	safeDefine(SliderThumbElement);
-	safeDefine(SliderTrackElement);
-	safeDefine(SliderValueElement);
-}
-function defineTime() {
-	safeDefine(TimeElement);
-	safeDefine(TimeGroupElement);
-	safeDefine(TimeSeparatorElement);
-}
-function defineTooltip() {
-	safeDefine(TooltipGroupElement);
-	safeDefine(TooltipLabelElement);
-	safeDefine(TooltipShortcutElement);
-	safeDefine(TooltipElement);
-}
-function defineSliders() {
-	safeDefine(TimeSliderElement);
-	safeDefine(VolumeSliderElement);
-	defineSliderParts();
-	safeDefine(SliderBufferElement);
-	safeDefine(SliderThumbnailElement);
-}
+//#region node_modules/@videojs/html/dist/default/define/ui/volume-slider.js
+safeDefine(VolumeSliderElement);
 //#endregion
-//#region node_modules/@videojs/html/dist/default/define/video/ui.js
-safeDefine(ContainerElement);
-safeDefine(I18nProviderElement);
-defineControls();
-defineErrorDialog();
-defineInputIndicators();
-defineSliders();
-safeDefine(TimeSliderChaptersElement);
-safeDefine(TimeSliderChapterTitleElement);
-defineTime();
-defineMenu();
-defineTooltip();
-safeDefine(AirPlayButtonElement);
-safeDefine(AudioTrackRadioGroupElement);
-safeDefine(BufferingIndicatorElement);
-safeDefine(CaptionsButtonElement);
-safeDefine(CastButtonElement);
-safeDefine(FullscreenButtonElement);
-safeDefine(GestureElement);
-safeDefine(HotkeyElement);
-safeDefine(LiveButtonElement);
-safeDefine(MuteButtonElement);
-safeDefine(PiPButtonElement);
-safeDefine(PlayButtonElement);
-safeDefine(PlaybackRateButtonElement);
-safeDefine(PlaybackRateRadioGroupElement);
-safeDefine(CaptionsRadioGroupElement);
-safeDefine(PopoverElement);
-safeDefine(PosterElement);
-safeDefine(QualityRadioGroupElement);
-safeDefine(SeekButtonElement);
-safeDefine(TextElement);
-//#endregion
-//#region node_modules/@videojs/html/dist/default/i18n/render-text.js
-function renderText(text, attrs) {
-	const attrText = Object.entries(attrs ?? {}).map(([key, value]) => ` ${key}="${escapeHtml(value)}"`).join("");
-	return `<media-text token="${escapeHtml(text.key)}"${attrText}>${escapeHtml(text.text)}</media-text>`;
-}
-//#endregion
-//#region node_modules/@videojs/html/dist/default/define/global.js
-var global_default = "video-player, live-video-player, media-i18n, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\nmedia-container video, media-container [slot=\"poster\"] {\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\nmedia-container video::-webkit-media-text-track-container {\n  z-index: 1;\n  scale: .98;\n  translate: 0 var(--media-caption-track-y, 0);\n  transition: translate var(--media-caption-track-duration, 0) ease-out;\n  transition-delay: var(--media-caption-track-delay, 0);\n  font-family: inherit;\n}\n";
-//#endregion
-//#region node_modules/@videojs/html/dist/default/define/shared.js
-var shared_default = "media-tooltip-group, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\n:host {\n  width: 100%;\n  display: grid;\n}\n\nmedia-container {\n  min-width: 0;\n  min-height: 0;\n}\n\n.media-popover--volume:has(media-volume-slider[data-hidden]) {\n  display: none;\n}\n";
-//#endregion
-//#region node_modules/@videojs/html/dist/default/presets/skin.js
-var STYLES_ID = "__media-styles";
-var sharedSheet = createShadowStyle(shared_default);
-var SkinElement = class extends ReactiveElement {
-	static {
-		this.shadowRootOptions = { mode: "open" };
+//#region node_modules/@videojs/html/dist/default/ui/slider/track.js
+var SliderTrackElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: sliderContext,
+			subscribe: true
+		});
 	}
+	static {
+		this.tagName = "media-slider-track";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-track.js
+safeDefine(SliderTrackElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/fill.js
+var SliderFillElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: sliderContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-slider-fill";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-fill.js
+safeDefine(SliderFillElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/thumb.js
+var SliderThumbElement = class extends UIElement {
+	static {
+		this.tagName = "media-slider-thumb";
+	}
+	#ctx = new s$1(this, {
+		context: sliderContext,
+		subscribe: true
+	});
+	#disconnect = null;
+	#thumbPropsApplied = false;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#disconnect = new AbortController();
+		this.#thumbPropsApplied = false;
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+		this.#thumbPropsApplied = false;
+	}
+	update(_changed) {
+		super.update(_changed);
+		const ctx = this.#ctx.value;
+		if (!ctx) return;
+		if (!this.#thumbPropsApplied && this.#disconnect) {
+			applyElementProps(this, ctx.thumbProps, { signal: this.#disconnect.signal });
+			this.#thumbPropsApplied = true;
+		}
+		applyElementProps(this, ctx.thumbAttrs);
+		applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-thumb.js
+safeDefine(SliderThumbElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/time/element.js
+var TimeElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.type = TimeCore.defaultProps.type;
+		this.negativeSign = TimeCore.defaultProps.negativeSign;
+		this.label = "";
+		this.toggle = TimeCore.defaultProps.toggle;
+		this.#core = new TimeCore();
+		this.#state = new PlayerController(this, playerContext, selectTime);
+		this.#buffer = new PlayerController(this, playerContext, selectBuffer);
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#signSpan = document.createElement("span");
+		this.#textNode = new Text();
+		this.#disconnect = null;
+		this.#listening = false;
+		this.#activeType = TimeCore.defaultProps.type;
+		this.#handleClick = (event) => {
+			if (event.defaultPrevented || !this.toggle || !this.#state.value || !this.#hasTimeRange()) return;
+			this.#toggleType();
+		};
+		this.#handleKeyDown = (event) => {
+			if (event.defaultPrevented || !isInteractiveActivation(event)) return;
+			if (!this.toggle || !this.#state.value || !this.#hasTimeRange()) return;
+			event.preventDefault();
+			if (event.repeat) return;
+			this.#toggleType();
+		};
+	}
+	static {
+		this.tagName = "media-time";
+	}
+	static {
+		this.properties = {
+			type: { type: String },
+			negativeSign: {
+				type: String,
+				attribute: "negative-sign"
+			},
+			label: { type: String },
+			toggle: { type: Boolean }
+		};
+	}
+	#core;
+	#state;
+	#buffer;
+	#i18n;
+	#signSpan;
+	#textNode;
+	#disconnect;
+	#listening;
+	#activeType;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#disconnect = new AbortController();
+		this.#syncListeners();
+		if (!this.#signSpan.parentNode) {
+			this.#signSpan.setAttribute("aria-hidden", "true");
+			this.#signSpan.hidden = true;
+			this.append(this.#signSpan, this.#textNode);
+		}
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+		this.#listening = false;
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		if (changed.has("type") || changed.has("toggle")) this.#activeType = this.type;
+	}
+	update(changed) {
+		super.update(changed);
+		if (changed.has("toggle")) this.#syncListeners();
+		const media = this.#state.value;
+		if (!media) {
+			this.#clearAttrs();
+			return;
+		}
+		this.#core.setProps({
+			type: this.toggle ? this.#activeType : this.type,
+			negativeSign: this.negativeSign,
+			label: this.label,
+			toggle: this.toggle
+		});
+		this.#core.setMedia({
+			...media,
+			seekable: this.#buffer.value?.seekable ?? []
+		});
+		this.#core.setFormatLocale(this.#i18n.locale);
+		const state = this.#core.getState();
+		this.#signSpan.hidden = !state.negative;
+		this.#signSpan.textContent = state.negative ? this.negativeSign : "";
+		this.#textNode.textContent = state.text;
+		const attrs = this.#core.getAttrs(state, this.type);
+		const label = translateText(attrs["aria-label"], this.#i18n.value, this.#getLabelParams(state));
+		const description = attrs["aria-description"] ? translateText(attrs["aria-description"], this.#i18n.value) : void 0;
+		applyElementProps(this, {
+			"aria-label": label,
+			"aria-description": description,
+			"aria-disabled": attrs["aria-disabled"],
+			role: this.toggle ? attrs.role : "time",
+			tabIndex: attrs.tabIndex,
+			datetime: this.toggle || state.unavailable ? void 0 : state.datetime
+		});
+		applyStateDataAttrs(this, state, TimeDataAttrs);
+	}
+	#getLabelParams(state) {
+		if (!this.#core.getLabelParams(state)) return void 0;
+		const duration = formatTimeAsPhrase(Math.abs(state.seconds), { locale: this.#i18n.locale });
+		const text = {
+			current: elapsedSuffixText,
+			duration: durationSuffixText,
+			remaining: remainingSuffixText
+		}[state.type];
+		return { duration: translateText(text, this.#i18n.value, { duration }) };
+	}
+	#handleClick;
+	#handleKeyDown;
+	#toggleType() {
+		if (this.type === "current") this.#activeType = this.#activeType === "remaining" ? "current" : "remaining";
+		else this.#activeType = this.#activeType === "duration" ? "remaining" : "duration";
+		this.requestUpdate();
+	}
+	#hasTimeRange() {
+		const media = this.#state.value;
+		if (!media) return false;
+		return hasTimeRange({
+			...media,
+			seekable: this.#buffer.value?.seekable ?? []
+		});
+	}
+	#syncListeners() {
+		if (!this.toggle || !this.#disconnect || this.#listening) return;
+		this.#listening = true;
+		applyElementProps(this, {
+			onClick: this.#handleClick,
+			onKeyDown: this.#handleKeyDown
+		}, { signal: this.#disconnect.signal });
+	}
+	#clearAttrs() {
+		applyElementProps(this, {
+			"aria-label": void 0,
+			"aria-description": void 0,
+			"aria-disabled": void 0,
+			role: void 0,
+			tabIndex: void 0,
+			datetime: void 0,
+			"data-type": void 0,
+			"data-disabled": void 0,
+			"data-unavailable": void 0
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/time.js
+safeDefine(TimeElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/time-slider/element.js
+var TimeSliderElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.label = "";
+		this.changeThrottle = TimeSliderCore.defaultProps.changeThrottle;
+		this.step = TimeSliderCore.defaultProps.step;
+		this.largeStep = TimeSliderCore.defaultProps.largeStep;
+		this.orientation = TimeSliderCore.defaultProps.orientation;
+		this.disabled = TimeSliderCore.defaultProps.disabled;
+		this.thumbAlignment = TimeSliderCore.defaultProps.thumbAlignment;
+		this.pauseOnDrag = TimeSliderCore.defaultProps.pauseOnDrag;
+		this.#core = new TimeSliderCore();
+		this.#controlsState = new PlayerController(this, playerContext, selectControls);
+		this.#provider = new i(this, { context: sliderContext });
+		this.#timeState = new PlayerController(this, playerContext, selectTime);
+		this.#bufferState = new PlayerController(this, playerContext, selectBuffer);
+		this.#playbackState = new PlayerController(this, playerContext, selectPlayback);
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#slider = null;
+		this.#disconnect = null;
+		this.#releaseControlsLock = null;
+	}
+	static {
+		this.tagName = "media-time-slider";
+	}
+	static {
+		this.properties = {
+			label: { type: String },
+			changeThrottle: {
+				type: Number,
+				attribute: "change-throttle"
+			},
+			step: { type: Number },
+			largeStep: {
+				type: Number,
+				attribute: "large-step"
+			},
+			orientation: { type: String },
+			disabled: { type: Boolean },
+			thumbAlignment: {
+				type: String,
+				attribute: "thumb-alignment"
+			},
+			pauseOnDrag: {
+				type: Boolean,
+				attribute: "pause-on-drag"
+			}
+		};
+	}
+	#core;
+	#controlsState;
+	#provider;
+	#timeState;
+	#bufferState;
+	#playbackState;
+	#i18n;
+	#slider;
+	#disconnect;
+	#releaseControlsLock;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.#disconnect = new AbortController();
+		const signal = this.#disconnect.signal;
+		this.#slider = createSlider({
+			getElement: () => this,
+			getThumbElement: () => this.querySelector("media-slider-thumb"),
+			getOrientation: () => this.orientation,
+			isDisabled: () => {
+				const time = this.#timeState.value;
+				const buffer = this.#bufferState.value;
+				return this.disabled || !time || !buffer || !hasTimeRange({
+					...time,
+					...buffer
+				});
+			},
+			getPercent: () => {
+				const media = this.#timeState.value;
+				if (!media) return 0;
+				return this.#core.percentFromValue(media.currentTime);
+			},
+			getStepPercent: () => this.#core.getStepPercent(),
+			getLargeStepPercent: () => this.#core.getLargeStepPercent(),
+			onValueCommit: (percent) => {
+				const media = this.#timeState.value;
+				if (media) media.seek(this.#core.rawValueFromPercent(percent));
+			},
+			changeThrottle: this.changeThrottle,
+			onPressStart: () => {
+				this.#releaseControlsLock ??= this.#controlsState.value?.requestControlsLock() ?? null;
+			},
+			onPressEnd: () => this.#releaseControlsVisibilityLock(),
+			onDragStart: () => {
+				this.#core.startDrag(this.#playbackState.value);
+				this.dispatchEvent(new CustomEvent("drag-start", { bubbles: true }));
+			},
+			onDragEnd: () => {
+				this.#core.endDrag(this.#playbackState.value);
+				this.dispatchEvent(new CustomEvent("drag-end", { bubbles: true }));
+			},
+			adjustPercent: (raw, thumbSize, trackSize) => this.#core.adjustPercentForAlignment(raw, thumbSize, trackSize),
+			onResize: () => this.requestUpdate()
+		});
+		applyElementProps(this, this.#slider.rootProps, { signal });
+		applyStyles(this, this.#slider.rootStyle);
+		this.#slider.input.subscribe(() => this.requestUpdate(), { signal });
+	}
+	disconnectedCallback() {
+		this.#releaseControlsVisibilityLock();
+		this.#resumeIfDragPaused();
+		super.disconnectedCallback();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	destroyCallback() {
+		this.#releaseControlsVisibilityLock();
+		this.#resumeIfDragPaused();
+		this.#slider?.destroy();
+		super.destroyCallback();
+	}
+	#resumeIfDragPaused() {
+		this.#core.endDrag(this.#playbackState.value);
+	}
+	#releaseControlsVisibilityLock() {
+		this.#releaseControlsLock?.();
+		this.#releaseControlsLock = null;
+	}
+	willUpdate(_changed) {
+		super.willUpdate(_changed);
+		this.#core.setProps({
+			label: this.label,
+			changeThrottle: this.changeThrottle,
+			step: this.step,
+			largeStep: this.largeStep,
+			orientation: this.orientation,
+			disabled: this.disabled,
+			thumbAlignment: this.thumbAlignment,
+			pauseOnDrag: this.pauseOnDrag
+		});
+		this.#core.setFormatLocale(this.#i18n.locale);
+	}
+	update(_changed) {
+		super.update(_changed);
+		if (!this.#slider) return;
+		const time = this.#timeState.value;
+		const buffer = this.#bufferState.value;
+		if (!time) return;
+		this.#core.setInput(this.#slider.input.current);
+		const media = {
+			...time,
+			...buffer ?? {
+				buffered: [],
+				seekable: []
+			}
+		};
+		this.#core.setMedia(media);
+		const state = this.#core.getState();
+		const cssVars = getTimeSliderCSSVars(this.#slider.adjustForAlignment(state));
+		const thumbAttrs = this.#core.getAttrs(state);
+		applyStyles(this, cssVars);
+		applyStateDataAttrs(this, state, TimeSliderDataAttrs);
+		this.#provider.setValue({
+			state,
+			stateAttrMap: TimeSliderDataAttrs,
+			pointerValue: this.#core.rawValueFromPercent(state.pointerPercent),
+			thumbAttrs: {
+				...thumbAttrs,
+				"aria-label": translateText(thumbAttrs["aria-label"], this.#i18n.value),
+				"aria-valuetext": translateText(thumbAttrs["aria-valuetext"], this.#i18n.value, this.#core.getValueTextParams(state))
+			},
+			thumbProps: this.#slider.thumbProps,
+			formatValue: (value) => formatTime(value, state.duration, { locale: this.#i18n.locale })
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/time-slider.js
+safeDefine(TimeSliderElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/time-slider/chapters.js
+var TimeSliderChaptersElement = class extends UIElement {
+	static {
+		this.tagName = "media-time-slider-chapters";
+	}
+	#segments = new SliderSegmentsCore();
+	#core = new TimeSliderChaptersCore();
+	#slider = new s$1(this, {
+		context: sliderContext,
+		subscribe: true
+	});
+	#textTrack = new PlayerController(this, playerContext, selectTextTrack);
+	#buffer = new PlayerController(this, playerContext, selectBuffer);
+	#time = new PlayerController(this, playerContext, selectTime);
+	#rendered = new Map();
+	#templateRoot = null;
+	#templateChecked = false;
+	connectedCallback() {
+		super.connectedCallback();
+		this.setAttribute("aria-hidden", "true");
+	}
+	update(_changed) {
+		super.update(_changed);
+		const slider = this.#slider.value;
+		const duration = this.#time.value?.duration ?? 0;
+		const templateRoot = this.#getTemplateRoot();
+		if (!slider) return;
+		applyStateDataAttrs(this, slider.state, slider.stateAttrMap);
+		if (!templateRoot) return;
+		const { chapters, ranges, max } = this.#core.getRanges(this.#textTrack.value?.chaptersCues ?? [], 0, duration);
+		const geometry = this.#segments.getGeometry({
+			ranges,
+			min: 0,
+			max,
+			orientation: slider.state.orientation
+		});
+		const buffered = this.#buffer.value?.buffered ?? [];
+		const bufferedEnd = buffered.length ? buffered[buffered.length - 1][1] : 0;
+		const next = new Map();
+		for (const segment of geometry) {
+			const state = this.#core.getState(this.#segments.getState(segment, slider.state, slider.pointerValue), chapters, bufferedEnd);
+			let root = this.#rendered.get(state.key);
+			if (!root) root = cloneTemplateRoot(templateRoot, this.ownerDocument);
+			this.#setStyle(root, "pointer-events", state.cue ? void 0 : "none");
+			this.#setStyle(root, TimeSliderChapterCSSVars.start, state.startPercent);
+			this.#setStyle(root, TimeSliderChapterCSSVars.end, state.endPercent);
+			this.#setStyle(root, TimeSliderChapterCSSVars.width, state.width ?? state.height);
+			this.#setStyle(root, TimeSliderChapterCSSVars.fill, `${state.fillPercent}%`);
+			this.#setStyle(root, TimeSliderChapterCSSVars.buffer, `${state.bufferPercent}%`);
+			applyStateDataAttrs(root, slider.state, slider.stateAttrMap);
+			applyStateDataAttrs(root, state, TimeSliderChapterDataAttrs);
+			next.set(state.key, root);
+		}
+		for (const [key, root] of this.#rendered) if (!next.has(key)) root.remove();
+		let before = null;
+		for (const root of [...next.values()].reverse()) {
+			if (root.parentNode !== this || root.nextSibling !== before) this.insertBefore(root, before);
+			before = root;
+		}
+		this.#rendered.clear();
+		for (const [key, rendered] of next) this.#rendered.set(key, rendered);
+	}
+	#getTemplateRoot() {
+		if (this.#templateChecked) return this.#templateRoot;
+		const template = getTemplateElement(this);
+		if (!template) {
+			for (const node of [...this.childNodes]) node.remove();
+			return null;
+		}
+		this.#templateChecked = true;
+		const root = getTemplateRoot(template);
+		for (const node of [...this.childNodes]) if (node !== template) node.remove();
+		if (root?.namespaceURI !== "http://www.w3.org/1999/xhtml") return null;
+		this.#templateRoot = root;
+		return this.#templateRoot;
+	}
+	#setStyle(element, name, value) {
+		if (value === void 0) element.style.removeProperty(name);
+		else element.style.setProperty(name, value);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/time-slider-chapters.js
+safeDefine(TimeSliderChaptersElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/buffer.js
+var SliderBufferElement = class extends ContextPartElement {
+	constructor(..._args) {
+		super(..._args);
+		this.consumer = new s$1(this, {
+			context: sliderContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-slider-buffer";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-buffer.js
+safeDefine(SliderBufferElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/preview.js
+var SliderPreviewElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.overflow = "clamp";
+		this.#ctx = new s$1(this, {
+			context: sliderContext,
+			subscribe: true
+		});
+		this.#stopObservingResize = null;
+		this.#width = 0;
+	}
+	static {
+		this.tagName = "media-slider-preview";
+	}
+	static {
+		this.properties = { overflow: { type: String } };
+	}
+	#ctx;
+	#stopObservingResize;
+	#width;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#stopObservingResize = observeResize(this, ([entry]) => {
+			this.#width = entry.contentRect.width;
+			this.#applyPosition();
+		});
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#stopObservingResize?.();
+		this.#stopObservingResize = null;
+	}
+	#applyPosition() {
+		applyStyles(this, getSliderPreviewStyle(this.#width, this.overflow));
+	}
+	update(_changed) {
+		super.update(_changed);
+		const ctx = this.#ctx.value;
+		if (ctx) applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
+		this.#applyPosition();
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-preview.js
+safeDefine(SliderPreviewElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/thumbnail/element.js
+var SHADOW_CSS = `\
+:host {
+  display: inline-block;
+  overflow: hidden;
+}
+img,
+::slotted(img) {
+  display: block;
+}`;
+function createFallbackImage() {
+	const img = document.createElement("img");
+	img.alt = "";
+	img.setAttribute("part", "image");
+	img.setAttribute("aria-hidden", "true");
+	img.setAttribute("decoding", "async");
+	return img;
+}
+var ThumbnailElement = class extends UIElement {
+	static {
+		this.tagName = "media-thumbnail";
+	}
+	static {
+		this.properties = {
+			time: { type: Number },
+			crossOrigin: {
+				type: String,
+				attribute: "crossorigin"
+			},
+			loading: { type: String },
+			fetchPriority: {
+				type: String,
+				attribute: "fetchpriority"
+			}
+		};
+	}
+	#core;
+	#shadow;
+	#fallback;
+	#children;
+	#imageAttributes;
+	#textTracks;
+	#slots;
+	#img;
+	#thumbnails;
+	#externalThumbnails;
+	#lastTextTrack;
+	#api;
 	constructor() {
 		super();
-		ensureGlobalStyle(STYLES_ID, global_default);
-		if (!this.shadowRoot) {
-			const ctor = this.constructor;
-			this.attachShadow(ctor.shadowRootOptions);
-			if (ctor.template) renderTemplate(this.shadowRoot, ctor.template);
-			const sheets = [sharedSheet];
-			if (ctor.styles) sheets.push(ctor.styles);
-			applyShadowStyles(this.shadowRoot, sheets);
+		this.time = 0;
+		this.#core = new ThumbnailCore();
+		this.#shadow = this.attachShadow({ mode: "open" });
+		this.#fallback = createFallbackImage();
+		this.#children = new MutationObserver(() => this.requestUpdate());
+		this.#imageAttributes = new MutationObserver(() => this.requestUpdate());
+		this.#textTracks = new PlayerController(this, playerContext, selectTextTrack);
+		this.#slots = null;
+		this.#img = null;
+		this.#thumbnails = [];
+		this.#api = null;
+		const style = document.createElement("style");
+		style.textContent = SHADOW_CSS;
+		this.#shadow.append(style, document.createElement("slot"), this.#fallback);
+	}
+	get thumbnails() {
+		return this.#externalThumbnails;
+	}
+	set thumbnails(value) {
+		this.#externalThumbnails = value;
+		this.requestUpdate();
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.#api = createThumbnail({
+			getContainer: () => this,
+			getImg: () => this.#img,
+			onStateChange: () => this.requestUpdate()
+		});
+		this.#children.observe(this, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ["src", "srcset"]
+		});
+		this.#slots = new AbortController();
+		listen(this, "slotchange", () => this.requestUpdate(), { signal: this.#slots.signal });
+		this.requestUpdate();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#adopt(null);
+		this.#children.disconnect();
+		this.#slots?.abort();
+		this.#slots = null;
+		this.#api?.destroy();
+		this.#api = null;
+	}
+	destroyCallback() {
+		this.#api?.destroy();
+		super.destroyCallback();
+	}
+	update(changed) {
+		super.update(changed);
+		const textTrack = this.#textTracks.value;
+		if (this.#externalThumbnails) this.#thumbnails = this.#externalThumbnails;
+		else if (textTrack !== this.#lastTextTrack) {
+			this.#lastTextTrack = textTrack;
+			this.#thumbnails = textTrack && textTrack.thumbnailCues.length > 0 ? mapCuesToThumbnails(textTrack.thumbnailCues, textTrack.thumbnailTrackSrc ?? void 0) : [];
+		}
+		const thumbnail = this.#core.findActiveThumbnail(this.#thumbnails, this.time);
+		const img = findComposedElement(this, isHTMLImageElement) ?? this.#fallback;
+		this.#adopt(img);
+		applyElementProps(img, {
+			crossorigin: this.#core.resolveCrossOrigin(this.crossOrigin, this.#inheritedCrossOrigin(textTrack)),
+			loading: this.loading,
+			fetchpriority: this.fetchPriority
+		});
+		this.#api?.updateSrc(thumbnail?.url);
+		this.#applySource(thumbnail?.url);
+		this.#api?.connect();
+		if (!thumbnail) {
+			this.#resetStyles();
+			const state = this.#core.getState(false, false, void 0);
+			applyElementProps(this, this.#core.getAttrs(state));
+			applyStateDataAttrs(this, state, ThumbnailDataAttrs);
+			return;
+		}
+		const api = this.#api;
+		const state = this.#core.getState(api?.loading ?? false, api?.error ?? false, thumbnail);
+		applyElementProps(this, this.#core.getAttrs(state));
+		applyStateDataAttrs(this, state, ThumbnailDataAttrs);
+		if (api?.naturalWidth && api.naturalHeight) {
+			const constraints = api.readConstraints();
+			const result = this.#core.resize(thumbnail, api.naturalWidth, api.naturalHeight, constraints);
+			if (result) this.#applyResize(result);
+		}
+	}
+	#inheritedCrossOrigin(textTrack) {
+		return this.#externalThumbnails ? void 0 : textTrack?.thumbnailTrackCrossOrigin;
+	}
+	#applyResize(result) {
+		this.style.width = `${result.containerWidth}px`;
+		this.style.height = `${result.containerHeight}px`;
+		const imgStyle = this.#img?.style;
+		if (!imgStyle) return;
+		imgStyle.width = `${result.imageWidth}px`;
+		imgStyle.height = `${result.imageHeight}px`;
+		imgStyle.maxWidth = "none";
+		imgStyle.transform = result.offsetX || result.offsetY ? `translate(-${result.offsetX}px, -${result.offsetY}px)` : "";
+	}
+	#resetStyles() {
+		this.style.width = "";
+		this.style.height = "";
+		const imgStyle = this.#img?.style;
+		if (!imgStyle) return;
+		imgStyle.width = "";
+		imgStyle.height = "";
+		imgStyle.maxWidth = "";
+		imgStyle.transform = "";
+	}
+	#adopt(next) {
+		if (next === this.#img) return;
+		const previous = this.#img;
+		if (previous) {
+			this.#api?.disconnectImg(previous);
+			this.#resetStyles();
+			previous.removeAttribute("src");
+			previous.removeAttribute("srcset");
+		}
+		this.#img = next;
+		this.#imageAttributes.disconnect();
+		if (next && next !== this.#fallback) this.#imageAttributes.observe(next, {
+			attributes: true,
+			attributeFilter: ["src", "srcset"]
+		});
+		if (next === this.#fallback) this.#shadow.append(this.#fallback);
+		else if (next) this.#fallback.remove();
+		this.#api?.updateSrc(void 0);
+	}
+	#applySource(src) {
+		const img = this.#img;
+		if (!img) return;
+		img.removeAttribute("srcset");
+		if (!src) img.removeAttribute("src");
+		else if (img.getAttribute("src") !== src) img.setAttribute("src", src);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/slider/thumbnail.js
+var SliderThumbnailElement = class extends ThumbnailElement {
+	static {
+		this.tagName = "media-slider-thumbnail";
+	}
+	#ctx = new s$1(this, {
+		context: sliderContext,
+		subscribe: true
+	});
+	update(changed) {
+		const ctx = this.#ctx.value;
+		if (ctx) this.time = ctx.pointerValue;
+		super.update(changed);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-thumbnail.js
+safeDefine(SliderThumbnailElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/time-slider/chapter-title.js
+var TimeSliderChapterTitleElement = class extends UIElement {
+	static {
+		this.tagName = "media-time-slider-chapter-title";
+	}
+	#core = new TimeSliderChaptersCore();
+	#slider = new s$1(this, {
+		context: sliderContext,
+		subscribe: true
+	});
+	#textTrack = new PlayerController(this, playerContext, selectTextTrack);
+	#time = new PlayerController(this, playerContext, selectTime);
+	update(_changed) {
+		super.update(_changed);
+		const slider = this.#slider.value;
+		if (!slider) return;
+		const duration = this.#time.value?.duration ?? 0;
+		const { chapters } = this.#core.getRanges(this.#textTrack.value?.chaptersCues ?? [], 0, duration);
+		const keyboard = slider.state.interactive && !slider.state.pointing && !slider.state.dragging;
+		const value = slider.state.pointing || slider.state.dragging ? slider.pointerValue : slider.state.value;
+		const chapter = this.#core.findChapter(chapters, value);
+		this.textContent = chapter?.cue?.text ?? "";
+		if (keyboard) {
+			this.removeAttribute("aria-hidden");
+			this.setAttribute("aria-live", "polite");
+		} else {
+			this.setAttribute("aria-hidden", "true");
+			this.removeAttribute("aria-live");
 		}
 	}
 };
 //#endregion
-//#region node_modules/@videojs/html/dist/default/icons/dist/render/default/index.js
-var icons = {
-	"airplay-enter": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5l-.005.18a3.5 3.5 0 0 1-3.027 3.288L13 12h1.5a1.5 1.5 0 0 0 1.5-1.5v-5A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v5A1.5 1.5 0 0 0 3.5 12H5l-1.968 1.967A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M8.631 10.902a.5.5 0 0 1 .738 0l4.363 4.76a.5.5 0 0 1-.369.838H4.637a.5.5 0 0 1-.369-.838z\"/></svg>",
-	"airplay-exit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><style>@keyframes media-icon-airplay-triangle{0%{translate:0 0}to{translate:0-2px}}@keyframes media-icon-airplay-fill{0%{opacity:0}to{opacity:.2}}@media (prefers-reduced-motion:reduce){:root{--media-icon-airplay-fill-animation:none;--media-icon-airplay-triangle-animation:none}}</style><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5a3.5 3.5 0 0 1-3.032 3.468L9.354 8.354a.5.5 0 0 0-.708 0l-5.615 5.614A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\" style=\"animation:var(--media-icon-airplay-fill-animation, media-icon-airplay-fill 1s ease-in-out infinite alternate)\"/><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v5l-.005.18a3.5 3.5 0 0 1-3.027 3.288L13 12h1.5a1.5 1.5 0 0 0 1.5-1.5v-5A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v5A1.5 1.5 0 0 0 3.5 12H5l-1.968 1.967A3.5 3.5 0 0 1 0 10.5v-5A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M8.631 10.902a.5.5 0 0 1 .738 0l4.363 4.76a.5.5 0 0 1-.369.838H4.637a.5.5 0 0 1-.369-.838z\" style=\"animation:var(--media-icon-airplay-triangle-animation, media-icon-airplay-triangle 1s ease-in-out infinite alternate)\"/></svg>",
-	"captions-off": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><rect width=\"16\" height=\"12\" x=\"1\" y=\"3\" stroke=\"currentColor\" stroke-width=\"2\" rx=\"3\"/><rect width=\"3\" height=\"2\" x=\"3\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"2\" height=\"2\" x=\"13\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"4\" height=\"2\" x=\"11\" y=\"11\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"5\" height=\"2\" x=\"7\" y=\"8\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/><rect width=\"7\" height=\"2\" x=\"3\" y=\"11\" fill=\"currentColor\" fill-opacity=\".5\" rx=\"1\"/></svg>",
-	"captions-on": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M15 2a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zM4 11a1 1 0 1 0 0 2h5a1 1 0 1 0 0-2zm8 0a1 1 0 1 0 0 2h2a1 1 0 1 0 0-2zM4 8a1 1 0 0 0 0 2h1a1 1 0 0 0 0-2zm4 0a1 1 0 0 0 0 2h3a1 1 0 1 0 0-2zm6 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2\"/></svg>",
-	"cast-enter": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v7l-.005.18a3.5 3.5 0 0 1-3.315 3.315L14.5 16h-7c0-.693-.096-1.363-.271-2H14.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v3.271A7.5 7.5 0 0 0 0 8.5v-3A3.5 3.5 0 0 1 3.5 2zM0 12a4 4 0 0 1 4 4H2.5A2.5 2.5 0 0 0 0 13.5z\"/><path d=\"M0 9.5A6.5 6.5 0 0 1 6.5 16H5a5 5 0 0 0-5-5zm0 5A1.5 1.5 0 0 1 1.5 16h-1a.5.5 0 0 1-.5-.5z\"/></svg>",
-	"cast-exit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M14.5 2A3.5 3.5 0 0 1 18 5.5v7a3.5 3.5 0 0 1-3.5 3.5h-7c0-.693-.096-1.363-.271-2H14.5a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 14.5 4h-11A1.5 1.5 0 0 0 2 5.5v3.271A7.5 7.5 0 0 0 0 8.5v-3A3.5 3.5 0 0 1 3.5 2z\"/><path d=\"M13.5 5.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H6.634A7.53 7.53 0 0 0 3.5 9.366V6.5a1 1 0 0 1 1-1zM0 12a4 4 0 0 1 4 4H2.5A2.5 2.5 0 0 0 0 13.5z\"/><path d=\"M0 9.5A6.5 6.5 0 0 1 6.5 16H5a5 5 0 0 0-5-5zm0 5A1.5 1.5 0 0 1 1.5 16h-1a.5.5 0 0 1-.5-.5z\"/></svg>",
-	"check": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 10.455 6.5 13 14 5\"/></svg>",
-	"chevron": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"2\" d=\"m11.964 9.014-4.95-4.95m0 9.9 4.95-4.95\"/></svg>",
-	"fullscreen-enter": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9.57 3.617A1 1 0 0 0 8.646 3H4c-.552 0-1 .449-1 1v4.646a.996.996 0 0 0 1.001 1 1 1 0 0 0 .706-.293l4.647-4.647a1 1 0 0 0 .216-1.089m4.812 4.812a1 1 0 0 0-1.089.217l-4.647 4.647a.998.998 0 0 0 .708 1.706H14c.552 0 1-.449 1-1V9.353a1 1 0 0 0-.618-.924\"/></svg>",
-	"fullscreen-exit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M7.883 1.93a.99.99 0 0 0-1.09.217L2.146 6.793A.998.998 0 0 0 2.853 8.5H7.5c.551 0 1-.449 1-1V2.854a1 1 0 0 0-.617-.924m7.263 7.57H10.5c-.551 0-1 .449-1 1v4.646a.996.996 0 0 0 1.001 1.001 1 1 0 0 0 .706-.293l4.646-4.646a.998.998 0 0 0-.707-1.707z\"/></svg>",
-	"gear": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M7.519 2.184c.357-1.578 2.605-1.579 2.962 0a1.518 1.518 0 0 0 2.292.949c1.368-.864 2.957.727 2.094 2.096-.56.886-.074 2.06.949 2.292 1.579.356 1.578 2.606 0 2.962a1.52 1.52 0 0 0-.95 2.293c.864 1.369-.725 2.96-2.093 2.095a1.52 1.52 0 0 0-2.292.95c-.357 1.578-2.606 1.578-2.962 0a1.52 1.52 0 0 0-2.292-.95c-1.368.864-2.957-.726-2.094-2.095a1.52 1.52 0 0 0-.949-2.293c-1.579-.356-1.579-2.606 0-2.962a1.52 1.52 0 0 0 .95-2.292c-.864-1.369.725-2.96 2.093-2.096.887.56 2.061.074 2.292-.95m1.48 3.474a3.343 3.343 0 1 0 .002 6.687 3.343 3.343 0 0 0-.002-6.687\"/></svg>",
-	"pause": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><rect width=\"5\" height=\"14\" x=\"2\" y=\"2\" rx=\"1.75\"/><rect width=\"5\" height=\"14\" x=\"11\" y=\"2\" rx=\"1.75\"/></svg>",
-	"pip-enter": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M13 2a4 4 0 0 1 4 4v2.036A3.5 3.5 0 0 0 16.5 8H15V6.273C15 5.018 13.96 4 12.679 4H4.32C3.04 4 2 5.018 2 6.273v5.454C2 12.982 3.04 14 4.321 14H6v1.5q0 .255.036.5H4a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4z\"/><rect width=\"10\" height=\"7\" x=\"8\" y=\"10\" rx=\"2\"/><path d=\"M7.129 5.547a.6.6 0 0 0-.656.13L3.677 8.473A.6.6 0 0 0 4.102 9.5h2.796c.332 0 .602-.27.602-.602V6.103a.6.6 0 0 0-.371-.556\"/></svg>",
-	"pip-exit": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M13 2a4 4 0 0 1 4 4v2.036A3.5 3.5 0 0 0 16.5 8H15V6.273C15 5.018 13.96 4 12.679 4H4.32C3.04 4 2 5.018 2 6.273v5.454C2 12.982 3.04 14 4.321 14H6v1.5q0 .255.036.5H4a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4z\"/><rect width=\"10\" height=\"7\" x=\"8\" y=\"10\" rx=\"2\"/><path d=\"M4.871 10.454a.6.6 0 0 0 .656-.131l2.796-2.796A.6.6 0 0 0 7.898 6.5H5.102a.603.603 0 0 0-.602.602v2.795a.6.6 0 0 0 .371.556\"/></svg>",
-	"play": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"m14.051 10.723-7.985 4.964a1.98 1.98 0 0 1-2.758-.638A2.06 2.06 0 0 1 3 13.964V4.036C3 2.91 3.895 2 5 2c.377 0 .747.109 1.066.313l7.985 4.964a2.057 2.057 0 0 1 .627 2.808c-.16.257-.373.475-.627.637\"/></svg>",
-	"quality": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M11 3c2.828 0 4.243 0 5.121.878.879.879.88 2.294.88 5.122 0 2.829-.001 4.243-.88 5.121-.878.879-2.293.88-5.12.88H7c-2.83 0-4.243-.001-5.122-.88C1 13.243 1 11.828 1 9.001c0-2.83 0-4.244.879-5.123C2.758 3 4.172 3 7 3zM3.25 6v6h1.556V9.564h2.45V12h1.556V6H7.256v2.331h-2.45v-2.33zm6.396 6h2.39q.99 0 1.71-.367a2.65 2.65 0 0 0 1.11-1.043q.393-.672.394-1.59 0-.918-.397-1.59a2.65 2.65 0 0 0-1.116-1.04Q13.017 6 12.035 6h-2.39zm2.294-4.792q.89 0 1.318.455.428.452.428 1.337 0 .886-.424 1.341-.42.45-1.305.451h-.756V7.208z\"/></svg>",
-	"restart": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9 1a7.98 7.98 0 0 0-6.132 2.867l-1.441-1.44A.25.25 0 0 0 1 2.604V6.75c0 .138.112.25.25.25h4.146a.25.25 0 0 0 .177-.427L4.29 5.29A5.99 5.99 0 0 1 9 3a6 6 0 1 1-6 6H1a8 8 0 1 0 8-8\"/><path d=\"m11.61 9.639-3.331 2.07a.826.826 0 0 1-1.15-.266.86.86 0 0 1-.129-.452V6.849C7 6.38 7.374 6 7.834 6c.158 0 .312.045.445.13l3.331 2.071a.858.858 0 0 1 0 1.438\"/></svg>",
-	"seek": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9 1a7.98 7.98 0 0 1 6.132 2.867l1.441-1.44a.25.25 0 0 1 .427.177V6.75a.25.25 0 0 1-.25.25h-4.146a.25.25 0 0 1-.177-.427L13.71 5.29A5.99 5.99 0 0 0 9 3a6 6 0 0 0-4.242 10.242l-1.415 1.415A8 8 0 0 1 9 1\"/></svg>",
-	"speech": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M6 12a5 5 0 0 1 4.511 2.843c.273.57-.203 1.157-.835 1.157H2.325c-.633 0-1.109-.587-.836-1.157A5 5 0 0 1 6.001 12M8.5 8.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0\"/><path fill-opacity=\".5\" d=\"M14.5 2A1.5 1.5 0 0 1 16 3.5v2A1.5 1.5 0 0 1 14.5 7H12l-1.146 1.146A.5.5 0 0 1 10 7.793v-.88A1.5 1.5 0 0 1 9 5.5v-2A1.5 1.5 0 0 1 10.5 2z\"/></svg>",
-	"speed": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M9 18q-.213 0-.424-.012h.85Q9.214 18 9 18M9 2a8 8 0 0 1 8 8c0 1.975-.719 3.78-1.905 5.175a.75.75 0 0 1-1.204.018l-1.509-1.971a.75.75 0 0 1 .596-1.206h1.674a6 6 0 1 0-11.304 0h1.68a.75.75 0 0 1 .596 1.206l-1.507 1.971a.75.75 0 0 1-1.133.07l-.003.004A8 8 0 0 1 9 2\"/><rect width=\"6\" height=\"2\" x=\"6\" y=\"14\" fill-opacity=\".5\" rx=\"1\"/><path d=\"M8.3 6.318c.246-.64 1.154-.64 1.4 0L10.732 9h-.002a2 2 0 1 1-3.46 0h-.001z\"/><g fill-opacity=\".5\"><circle cx=\"5\" cy=\"10.25\" r=\".75\"/><circle cx=\"13\" cy=\"10.25\" r=\".75\"/><circle cx=\"6\" cy=\"7.25\" r=\".75\"/><circle cx=\"12\" cy=\"7.25\" r=\".75\"/></g></svg>",
-	"spinner": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-width=\"2\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><style>@keyframes media-spinner-fade{0%{opacity:1}to{opacity:0}}.media-spinner__segment{animation:var(--media-spinner-animation, media-spinner-fade 1s steps(8, end) infinite);animation-delay:var(--media-spinner-delay)}@media (prefers-reduced-motion:reduce){.media-spinner__segment{animation:none}}</style><path d=\"M9 1.5v3\" class=\"media-spinner__segment\" opacity=\".5\" style=\"--media-spinner-delay:0s\"/><path d=\"m14.5 3.5-2 2\" class=\"media-spinner__segment\" opacity=\".45\" style=\"--media-spinner-delay:0.125s\"/><path d=\"M16.5 9h-3\" class=\"media-spinner__segment\" opacity=\".4\" style=\"--media-spinner-delay:0.25s\"/><path d=\"m14.5 14.5-2-2\" class=\"media-spinner__segment\" opacity=\".35\" style=\"--media-spinner-delay:0.375s\"/><path d=\"M9 16.5v-3\" class=\"media-spinner__segment\" opacity=\".3\" style=\"--media-spinner-delay:0.5s\"/><path d=\"m3.5 14.5 2-2\" class=\"media-spinner__segment\" opacity=\".25\" style=\"--media-spinner-delay:0.625s\"/><path d=\"M1.5 9h3\" class=\"media-spinner__segment\" opacity=\".15\" style=\"--media-spinner-delay:0.75s\"/><path d=\"m3.5 3.5 2 2\" class=\"media-spinner__segment\" opacity=\".1\" style=\"--media-spinner-delay:0.875s\"/></svg>",
-	"switches": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M12.5 9.5a3.5 3.5 0 1 1 0 7h-7a3.5 3.5 0 1 1 0-7zm-2 1.5a2 2 0 1 0 0 4h2a2 2 0 1 0 0-4z\"/><path fill-opacity=\".5\" d=\"M12.5 1.5a3.5 3.5 0 1 1 0 7h-7a3.5 3.5 0 1 1 0-7zM5.5 3a2 2 0 1 0 0 4h2a2 2 0 1 0 0-4z\"/></svg>",
-	"volume-high": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M15.6 3.3c-.4-.4-1-.4-1.4 0s-.4 1 0 1.4C15.4 5.9 16 7.4 16 9s-.6 3.1-1.8 4.3c-.4.4-.4 1 0 1.4.2.2.5.3.7.3.3 0 .5-.1.7-.3C17.1 13.2 18 11.2 18 9s-.9-4.2-2.4-5.7\"/><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752m10.568.59a.91.91 0 0 1 0-1.316.91.91 0 0 1 1.316 0c1.203 1.203 1.47 2.216 1.522 3.208q.012.255.011.51c0 1.16-.358 2.733-1.533 3.803a.7.7 0 0 1-.298.156c-.382.106-.873-.011-1.018-.156a.91.91 0 0 1 0-1.316c.57-.57.995-1.551.995-2.487 0-.944-.26-1.667-.995-2.402\"/></svg>",
-	"volume-low": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752m10.568.59a.91.91 0 0 1 0-1.316.91.91 0 0 1 1.316 0c1.203 1.203 1.47 2.216 1.522 3.208q.012.255.011.51c0 1.16-.358 2.733-1.533 3.803a.7.7 0 0 1-.298.156c-.382.106-.873-.011-1.018-.156a.91.91 0 0 1 0-1.316c.57-.57.995-1.551.995-2.487 0-.944-.26-1.667-.995-2.402\"/></svg>",
-	"volume-off": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" fill=\"currentColor\" aria-hidden=\"true\" viewBox=\"0 0 18 18\"><path d=\"M.714 6.008h3.072l4.071-3.857c.5-.376 1.143 0 1.143.601V15.28c0 .602-.643.903-1.143.602l-4.071-3.858H.714c-.428 0-.714-.3-.714-.752V6.76c0-.451.286-.752.714-.752M14.5 7.586l-1.768-1.768a1 1 0 1 0-1.414 1.414L13.085 9l-1.767 1.768a1 1 0 0 0 1.414 1.414l1.768-1.768 1.768 1.768a1 1 0 0 0 1.414-1.414L15.914 9l1.768-1.768a1 1 0 0 0-1.414-1.414z\"/></svg>"
-};
-function renderIcon(name, attributes) {
-	const svg = icons[name];
-	if (!svg) return "";
-	if (!attributes) return svg;
-	const serialized = Object.entries(attributes).map(([key, value]) => ` ${key}="${escapeHtml(String(value))}"`).join("");
-	return svg.replace("<svg", `<svg${serialized}`);
-}
+//#region node_modules/@videojs/html/dist/default/define/ui/time-slider-chapter-title.js
+safeDefine(TimeSliderChapterTitleElement);
 //#endregion
-//#region node_modules/@videojs/html/dist/default/define/video/skin2.js
-var skin_default = "video-player, live-video-player, media-i18n, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\nmedia-container video, media-container [slot=\"poster\"] {\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\nmedia-container video::-webkit-media-text-track-container {\n  z-index: 1;\n  scale: .98;\n  translate: 0 var(--media-caption-track-y, 0);\n  transition: translate var(--media-caption-track-duration, 0) ease-out;\n  transition-delay: var(--media-caption-track-delay, 0);\n  font-family: inherit;\n}\n\nmedia-tooltip-group, media-dialog, media-alert-dialog, media-error-dialog, media-controls {\n  display: contents;\n}\n\n:host {\n  width: 100%;\n  display: grid;\n}\n\nmedia-container {\n  min-width: 0;\n  min-height: 0;\n}\n\n.media-popover--volume:has(media-volume-slider[data-hidden]) {\n  display: none;\n}\n\n.media-sr-only {\n  white-space: nowrap;\n  clip: rect(0, 0, 0, 0);\n  border: 0;\n  width: 1px;\n  height: 1px;\n  margin: -1px;\n  padding: 0;\n  position: absolute;\n  overflow: hidden;\n}\n\n.media-default-skin *, .media-default-skin :before, .media-default-skin :after {\n  box-sizing: border-box;\n}\n\n.media-default-skin img, .media-default-skin video, .media-default-skin svg {\n  max-width: 100%;\n  display: block;\n}\n\n.media-default-skin button {\n  font: inherit;\n}\n\n.media-default-skin [hidden][hidden] {\n  display: none;\n}\n\n@media (prefers-reduced-motion: no-preference) {\n  .media-default-skin {\n    interpolate-size: allow-keywords;\n  }\n}\n\n.media-default-skin {\n  --media-internal-accent-color: var(--media-accent-color, var(--media-default-accent-color));\n  --media-accent-contrast-color: contrast-color(var(--media-internal-accent-color));\n  --media-accent-background-color: var(--media-accent-color, oklch(from var(--media-default-accent-color) l c h / calc(alpha * .1)));\n  --media-internal-accent-text-color: var(--media-accent-text-color, contrast-color(var(--media-accent-color, oklch(0% 0 0))));\n  --media-shadow-current-color: oklch(from currentColor 0 0 0 / clamp(0, calc((l - .5) * .5), .15));\n  --media-shadow-subtle-current-color: oklch(from var(--media-shadow-current-color) l c h / calc(alpha * .4));\n  --media-scrollbar-thumb-color: oklch(from currentColor l c h / .3);\n  --media-scale: 1;\n  --media-internal-scale-unit: var(--media-scale-unit, 16px);\n  --media-size: calc(var(--media-internal-scale-unit) * var(--media-scale));\n  --media-spacing: calc(var(--media-size) / 4);\n  --media-font-size-medium: calc(.9375 * var(--media-size));\n  --media-font-size-base: calc(.8125 * var(--media-size));\n  --media-font-size-small: calc(.6875 * var(--media-size));\n  --media-font-size-tiny: calc(.5625 * var(--media-size));\n  --media-icon-size: calc(1.125 * var(--media-size));\n  --media-container-border-radius: var(--media-border-radius, 1.75rem);\n  width: 100%;\n  height: 100%;\n  font-family: Inter Variable, Inter, ui-sans-serif, system-ui, sans-serif;\n  font-size: var(--media-font-size-base);\n  -webkit-font-smoothing: auto;\n  -moz-osx-font-smoothing: auto;\n  letter-spacing: normal;\n  outline-offset: -4px;\n  scrollbar-color: var(--media-scrollbar-thumb-color) transparent;\n  scrollbar-width: thin;\n  border-radius: var(--media-container-border-radius, 1.75rem);\n  isolation: isolate;\n  outline: 2px solid #0000;\n  line-height: 1.5;\n  transition-property: outline-offset, outline-color;\n  transition-duration: .1s;\n  transition-timing-function: ease-out;\n  display: block;\n  position: relative;\n  container: media-root / inline-size;\n\n  &:focus-visible {\n    outline-color: var(--media-focus-ring-color);\n    outline-offset: 2px;\n  }\n\n  &::-webkit-scrollbar-thumb {\n    background: var(--media-scrollbar-thumb-color);\n    border-radius: 9999px;\n  }\n\n  @media (prefers-reduced-transparency: reduce) or (prefers-contrast: more) {\n    --media-scrollbar-thumb-color: oklch(from currentColor l c h / .8);\n    scrollbar-width: auto;\n  }\n}\n\n.media-default-skin .media-surface {\n  background-color: var(--media-surface-background-color);\n  box-shadow: 0 0 0 1px var(--media-surface-outer-border-color),\n    0 1px 3px 0 var(--media-surface-shadow-color),\n    0 1px 2px -1px var(--media-surface-shadow-color);\n  backdrop-filter: var(--media-surface-backdrop-filter);\n\n  &:after {\n    z-index: 10;\n    pointer-events: none;\n    content: \"\";\n    border-radius: inherit;\n    box-shadow: inset 0 1px 0 0 var(--media-surface-inner-border-color),\n      inset 0 0 0 1px oklch(from var(--media-surface-inner-border-color) l c h / calc(alpha * .5));\n    position: absolute;\n    inset: 0;\n  }\n}\n\n.media-default-skin ::slotted(video), .media-default-skin video {\n  object-fit: var(--media-object-fit, contain);\n  object-position: var(--media-object-position, center);\n  width: 100%;\n  height: 100%;\n  display: block;\n}\n\n.media-default-skin ::slotted(video) {\n  border-radius: var(--media-container-border-radius);\n}\n\n.media-default-skin video {\n  border-radius: inherit;\n}\n\n.media-default-skin:fullscreen ::slotted(video), .media-default-skin:fullscreen video {\n  object-fit: contain;\n}\n\n.media-default-skin .media-controls__backdrop {\n  z-index: 10;\n  pointer-events: none;\n  border-radius: inherit;\n  opacity: 0;\n  transition-timing-function: ease-out;\n  transition-duration: var(--media-controls-transition-duration);\n  background-image: linear-gradient(to top, oklch(0% 0 0 / .5), oklch(0% 0 0 / .3) 25%, oklch(0% 0 0 / 0));\n  transition-property: opacity;\n  position: absolute;\n  inset: 0;\n\n  &[data-visible] {\n    opacity: 1;\n  }\n}\n\n.media-default-skin .media-buffering-indicator {\n  z-index: 10;\n  color: oklch(100% 0 0);\n  pointer-events: none;\n  place-content: center;\n  display: none;\n  position: absolute;\n  inset: 0;\n\n  &:before {\n    content: \"\";\n    backdrop-filter: blur(8px);\n    background: oklch(0% 0 0 / .35);\n    position: absolute;\n    inset: 0;\n  }\n\n  & > * {\n    z-index: 20;\n    position: relative;\n  }\n\n  &:not([data-visible]) {\n    --media-spinner-animation: none;\n  }\n\n  &[data-visible] {\n    display: grid;\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    --media-spinner-animation: none;\n  }\n}\n\n.media-default-skin {\n  & media-error-dialog {\n    z-index: 20;\n    outline: none;\n    justify-content: center;\n    align-items: center;\n    display: flex;\n    position: absolute;\n    inset: 0;\n\n    &:not([data-open]) {\n      display: none;\n    }\n  }\n\n  & .media-dialog__backdrop {\n    z-index: 10;\n    pointer-events: none;\n    backdrop-filter: blur(16px) saturate(1.5);\n    opacity: 1;\n    transition-timing-function: var(--media-dialog-transition-timing-function);\n    transition-duration: var(--media-dialog-transition-duration);\n    transition-property: opacity;\n    transition-delay: var(--media-dialog-transition-delay);\n    background: oklch(0% 0 0 / .2);\n    position: absolute;\n    inset: 0;\n\n    &[data-starting-style], &[data-ending-style] {\n      opacity: 0;\n    }\n\n    &[data-ending-style] {\n      transition-delay: 0s;\n    }\n\n    &:not([data-open]) {\n      display: none;\n    }\n  }\n\n  & .media-dialog__popup {\n    outline: none;\n  }\n\n  & .media-dialog__title {\n    font-weight: 600;\n    line-height: 1.25;\n  }\n\n  & .media-dialog__description {\n    overflow-wrap: anywhere;\n    opacity: .7;\n  }\n\n  & .media-dialog__actions {\n    gap: calc(var(--media-spacing) * 2);\n    display: flex;\n\n    & > * {\n      flex: 1;\n    }\n  }\n}\n\n.media-default-skin .media-controls {\n  --media-popover-side-offset: calc(var(--media-spacing) * (var(--media-base-side-offset, 2) + 1));\n  --media-tooltip-side-offset: var(--media-popover-side-offset);\n  --media-popover-boundary-offset: calc(var(--media-spacing) * var(--media-base-boundary-offset, 2));\n  --media-tooltip-boundary-offset: var(--media-popover-boundary-offset);\n  padding: calc(var(--media-spacing) * 1);\n  text-shadow: 0 1px 0 var(--media-shadow-current-color);\n  border-radius: 3.40282e38px;\n  align-items: center;\n  display: flex;\n  container: media-controls / inline-size;\n\n  &:dir(rtl) {\n    flex-direction: row-reverse;\n  }\n}\n\n.media-default-skin .media-time-controls {\n  gap: calc(var(--media-spacing) * 2.5);\n  flex: 1;\n  align-items: center;\n  display: flex;\n  container: media-time-controls / inline-size;\n\n  &:dir(rtl) {\n    flex-direction: row-reverse;\n  }\n\n  & > .media-time:last-child {\n    @container media-time-controls (width < 16rem) {\n      display: none;\n    }\n  }\n}\n\n.media-default-skin .media-time {\n  font-variant-numeric: tabular-nums;\n}\n\n.media-default-skin .media-time[role=\"button\"] {\n  cursor: pointer;\n  outline-offset: -2px;\n  border-radius: calc(var(--media-spacing) * 1);\n  outline: 2px solid #0000;\n  transition-property: outline-color, outline-offset;\n  transition-duration: .1s;\n  transition-timing-function: ease-out;\n\n  &:focus-visible {\n    outline-color: var(--media-focus-ring-color);\n    outline-offset: 2px;\n  }\n}\n\n.media-default-skin .media-button {\n  height: calc(var(--media-spacing) * 9);\n  min-height: 0;\n  padding: calc(var(--media-spacing) * 2) calc(var(--media-spacing) * 4);\n  text-align: center;\n  touch-action: manipulation;\n  cursor: pointer;\n  user-select: none;\n  outline-offset: -2px;\n  will-change: scale;\n  border: none;\n  border-radius: 3.40282e38px;\n  outline: 2px solid #0000;\n  flex-shrink: 0;\n  justify-content: center;\n  align-items: center;\n  transition-property: background-color, color, outline-offset, scale;\n  transition-duration: .15s;\n  transition-timing-function: ease-out;\n  display: flex;\n\n  &:focus-visible {\n    outline-color: var(--media-focus-ring-color);\n    outline-offset: 2px;\n  }\n\n  &:active:not([aria-disabled=\"true\"]) {\n    scale: .97;\n  }\n\n  &[aria-disabled=\"true\"] {\n    cursor: not-allowed;\n    opacity: .5;\n  }\n}\n\n.media-default-skin .media-button--primary {\n  color: var(--media-accent-contrast-color);\n  text-shadow: none;\n  background: var(--media-internal-accent-color);\n  font-weight: 500;\n}\n\n.media-default-skin .media-button--subtle {\n  color: inherit;\n  text-shadow: inherit;\n  background: none;\n\n  &:not([aria-disabled=\"true\"]) {\n    &:hover, &:focus-visible, &[aria-expanded=\"true\"] {\n      color: var(--media-internal-accent-text-color);\n      background-color: var(--media-accent-background-color);\n      text-decoration: none;\n    }\n  }\n}\n\n.media-default-skin .media-button--icon {\n  aspect-ratio: 1;\n  padding: 0;\n  display: grid;\n\n  &:active:not([aria-disabled=\"true\"]) {\n    scale: .97;\n  }\n\n  & .media-icon__container {\n    display: grid;\n  }\n\n  & .media-icon {\n    filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n    grid-area: 1 / 1;\n    transition-property: opacity, scale;\n    transition-duration: .15s;\n    transition-timing-function: ease-out;\n  }\n}\n\n.media-default-skin .media-button--seek {\n  & .media-icon__label {\n    font-variant-numeric: tabular-nums;\n    letter-spacing: -.05em;\n    font-size: .715em;\n    font-weight: 500;\n    position: absolute;\n    bottom: -3px;\n    right: -1px;\n  }\n\n  &:has(.media-icon--flipped) .media-icon__label {\n    right: unset;\n    left: -1px;\n  }\n}\n\n.media-default-skin .media-button--playback-rate {\n  font-variant-numeric: tabular-nums;\n  padding: 0;\n\n  &:after {\n    content: attr(data-rate) \"×\";\n    width: 4ch;\n  }\n\n  &[data-inline-rate-label]:after {\n    content: none;\n  }\n}\n\n.media-default-skin .media-button--settings {\n  & .media-icon--settings {\n    transition: transform .15s ease-in-out;\n\n    @media (prefers-reduced-motion: reduce) {\n      transition-duration: 0s;\n    }\n  }\n\n  &[aria-expanded=\"true\"] .media-icon--settings {\n    transform: rotate(90deg);\n  }\n}\n\n.media-default-skin .media-button--live {\n  gap: calc(var(--media-spacing) * 1.5);\n  aspect-ratio: auto;\n  width: auto;\n  padding: calc(var(--media-spacing) * 2) calc(var(--media-spacing) * 3);\n  font-size: var(--media-font-size-small);\n  text-transform: uppercase;\n  letter-spacing: .05em;\n  align-items: center;\n  font-weight: 600;\n  line-height: 1;\n  display: inline-flex;\n\n  &:before {\n    width: calc(var(--media-spacing) * 2);\n    height: calc(var(--media-spacing) * 2);\n    content: \"\";\n    background-color: oklch(from currentColor l c h / .4);\n    border-radius: 50%;\n    flex-shrink: 0;\n    transition: background-color .15s ease-out;\n    display: inline-block;\n  }\n\n  &[data-live-edge]:before {\n    background-color: oklch(65% .22 27);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .media-default-skin .media-button {\n    will-change: auto;\n    transition-property: background-color, color;\n    scale: 1;\n  }\n}\n\n.media-default-skin .media-button-group {\n  align-items: center;\n  gap: 1px;\n  display: flex;\n\n  &:dir(rtl) {\n    flex-direction: row-reverse;\n  }\n}\n\n.media-default-skin .media-badge {\n  padding: calc(var(--media-spacing) * .5) calc(var(--media-spacing) * 1.5);\n  font-size: var(--media-font-size-small);\n  color: oklch(from currentColor l c h / .85);\n  white-space: nowrap;\n  background-color: oklch(from currentColor l c h / .1);\n  border-radius: 3.40282e38px;\n  font-weight: 500;\n  line-height: 1;\n}\n\n.media-default-skin .media-icon__container {\n  position: relative;\n}\n\n.media-default-skin .media-icon {\n  width: var(--media-icon-size);\n  height: var(--media-icon-size);\n  flex-shrink: 0;\n}\n\n.media-default-skin .media-icon--flipped, .media-default-skin:dir(rtl) .media-menu__chevron {\n  scale: -1 1;\n}\n\n.media-default-skin:dir(rtl) .media-menu__chevron.media-icon--flipped {\n  scale: 1;\n}\n\n.media-default-skin media-poster, .media-default-skin > img {\n  pointer-events: none;\n  width: 100%;\n  height: 100%;\n  transition: opacity .25s;\n  position: absolute;\n  inset: 0;\n}\n\n.media-default-skin media-poster:not([data-visible]), .media-default-skin > img:not([data-visible]) {\n  opacity: 0;\n}\n\n.media-default-skin media-poster ::slotted(img), .media-default-skin media-poster img {\n  object-fit: var(--media-object-fit, contain);\n  object-position: var(--media-object-position, center);\n  border-radius: var(--media-container-border-radius);\n  width: 100%;\n  height: 100%;\n  position: absolute;\n  inset: 0;\n}\n\n.media-default-skin > img {\n  object-fit: var(--media-object-fit, contain);\n  object-position: var(--media-object-position, center);\n  border-radius: inherit;\n}\n\n.media-default-skin:fullscreen media-poster ::slotted(img), .media-default-skin:fullscreen media-poster img, .media-default-skin:fullscreen > img {\n  object-fit: contain;\n}\n\n.media-default-skin .media-thumbnail {\n  pointer-events: none;\n  border-radius: calc(var(--media-spacing) * 3);\n  background-color: oklch(0% 0 0 / .9);\n  position: relative;\n\n  & .media-thumbnail__image {\n    max-width: var(--media-thumbnail-max-width);\n    max-height: var(--media-thumbnail-max-height);\n    border-radius: inherit;\n    display: block;\n    position: relative;\n    overflow: clip;\n\n    &:after {\n      content: \"\";\n      border-radius: inherit;\n      background-image: linear-gradient(to top, oklch(0% 0 0 / .5), oklch(0% 0 0 / .1), oklch(0% 0 0 / 0));\n      position: absolute;\n      inset: 0;\n    }\n  }\n\n  & .media-thumbnail__spinner {\n    opacity: 0;\n    position: absolute;\n    top: 50%;\n    left: 50%;\n    translate: -50% -50%;\n  }\n\n  & .media-thumbnail__image, & .media-thumbnail__spinner {\n    transition: opacity .15s ease-out;\n  }\n\n  &:not(:has(.media-thumbnail__image[data-loading])) {\n    & .media-thumbnail__spinner {\n      --media-spinner-animation: none;\n    }\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    --media-spinner-animation: none;\n  }\n\n  &:has(.media-thumbnail__image[data-loading]) {\n    width: var(--media-thumbnail-max-width);\n    aspect-ratio: 16 / 9;\n    max-width: 100%;\n    overflow: hidden;\n\n    & .media-thumbnail__image {\n      opacity: 0;\n    }\n\n    & .media-thumbnail__spinner {\n      opacity: 1;\n    }\n  }\n}\n\n.media-default-skin .media-slider {\n  --media-track-size: calc(var(--media-spacing) * 1);\n  --media-track-highlighted-size: calc(var(--media-spacing) * 1.75);\n  --media-track-border-radius: 99px;\n  --media-track-transition-duration: .1s;\n  --media-thumb-size: calc(var(--media-spacing) * 3);\n  --media-chapter-gap: calc(var(--media-spacing) * 1);\n  --media-internal-chapter-inset-start: calc(var(--media-chapter-gap) / 2);\n  --media-internal-chapter-inset-end: calc(var(--media-chapter-gap) / 2);\n  cursor: pointer;\n  outline: none;\n  flex: 1;\n  justify-content: center;\n  align-items: center;\n  display: flex;\n  position: relative;\n\n  &[data-orientation=\"horizontal\"] {\n    width: var(--media-slider-width, 100%);\n    min-width: calc(var(--media-spacing) * 20);\n    height: var(--media-slider-height, calc(var(--media-spacing) * 8));\n  }\n\n  &[data-orientation=\"vertical\"] {\n    width: var(--media-slider-width, calc(var(--media-spacing) * 8));\n    height: var(--media-slider-height, calc(var(--media-spacing) * 20));\n  }\n\n  & .media-slider__track {\n    user-select: none;\n    background-color: oklch(from currentColor l c h / .2);\n    border-radius: var(--media-track-border-radius);\n    isolation: isolate;\n    position: relative;\n    overflow: hidden;\n\n    &[data-orientation=\"horizontal\"] {\n      width: 100%;\n      height: var(--media-track-size);\n    }\n\n    &[data-orientation=\"vertical\"] {\n      width: var(--media-track-size);\n      height: 100%;\n    }\n  }\n\n  & .media-slider__buffer, & .media-slider__fill {\n    pointer-events: none;\n    border-radius: inherit;\n    position: absolute;\n\n    &[data-orientation=\"horizontal\"] {\n      inset-block: 0;\n      width: 100%;\n      left: 0;\n    }\n\n    &[data-orientation=\"vertical\"] {\n      inset-inline: 0;\n      height: 100%;\n      bottom: 0;\n    }\n\n    @media (prefers-reduced-motion: no-preference) {\n      transition: clip-path var(--media-track-transition-duration) ease-out;\n    }\n  }\n\n  &[data-dragging] {\n    & .media-slider__fill, & .media-slider__buffer {\n      transition-duration: 0s;\n    }\n  }\n\n  & .media-slider__buffer {\n    background-color: oklch(from currentColor l c h / .2);\n\n    &[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-buffer)) 0 0 round var(--media-track-border-radius));\n    }\n\n    &[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-buffer)) 0 0 0 round var(--media-track-border-radius));\n    }\n  }\n\n  & .media-slider__fill {\n    background-color: var(--media-internal-accent-color);\n\n    &[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-fill)) 0 0 round var(--media-track-border-radius));\n    }\n\n    &[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-fill)) 0 0 0 round var(--media-track-border-radius));\n    }\n  }\n\n  &[data-dragging] {\n    & .media-slider__fill[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-pointer)) 0 0 round var(--media-track-border-radius));\n    }\n\n    & .media-slider__fill[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-pointer)) 0 0 0 round var(--media-track-border-radius));\n    }\n  }\n\n  & .media-slider__chapters {\n    border-radius: inherit;\n    flex: 1;\n    align-items: center;\n    min-width: 0;\n    min-height: 0;\n    display: flex;\n    position: relative;\n\n    &[data-orientation=\"horizontal\"] {\n      width: 100%;\n      height: 100%;\n    }\n\n    &[data-orientation=\"vertical\"] {\n      flex-direction: column-reverse;\n      width: 100%;\n      height: 100%;\n    }\n  }\n\n  & .media-slider__chapter {\n    border-radius: inherit;\n    justify-content: center;\n    align-items: center;\n    min-width: 0;\n    min-height: 0;\n    display: flex;\n    position: absolute;\n    inset: 0;\n\n    &:first-child {\n      --media-internal-chapter-inset-start: 0px;\n    }\n\n    &:last-child {\n      --media-internal-chapter-inset-end: 0px;\n    }\n\n    & .media-slider__chapter-track {\n      border-radius: inherit;\n\n      @media (prefers-reduced-motion: no-preference) {\n        transition: height .2s ease-out, width .2s ease-out;\n      }\n    }\n\n    &[data-orientation=\"horizontal\"] {\n      clip-path: inset(0 calc(100% - var(--media-slider-chapter-end)) 0 var(--media-slider-chapter-start));\n\n      & .media-slider__chapter-track {\n        height: var(--media-track-size);\n        clip-path: inset(0 calc(100% - var(--media-slider-chapter-end) + var(--media-internal-chapter-inset-end)) 0\n            calc(var(--media-slider-chapter-start) + var(--media-internal-chapter-inset-start)) round\n            var(--media-track-border-radius));\n      }\n\n      &[data-highlighted] .media-slider__chapter-track {\n        height: var(--media-track-highlighted-size);\n      }\n    }\n\n    &[data-orientation=\"vertical\"] {\n      clip-path: inset(calc(100% - var(--media-slider-chapter-end)) 0 var(--media-slider-chapter-start) 0);\n\n      & .media-slider__chapter-track {\n        width: var(--media-track-size);\n        clip-path: inset(calc(100% - var(--media-slider-chapter-end) + var(--media-internal-chapter-inset-end)) 0\n            calc(var(--media-slider-chapter-start) + var(--media-internal-chapter-inset-start)) 0 round\n            var(--media-track-border-radius));\n      }\n\n      &[data-highlighted] .media-slider__chapter-track {\n        width: var(--media-track-highlighted-size);\n      }\n    }\n  }\n\n  & .media-slider__thumb {\n    z-index: 10;\n    width: var(--media-thumb-size);\n    height: var(--media-thumb-size);\n    user-select: none;\n    outline-offset: -4px;\n    box-shadow: 0 0 0 1px var(--media-shadow-current-color, oklch(0% 0 0 / .1)),\n      0 1px 3px 0 oklch(0% 0 0 / .35),\n      0 1px 2px -1px oklch(0% 0 0 / .35);\n    opacity: 0;\n    background-color: currentColor;\n    border-radius: 3.40282e38px;\n    outline: 4px solid #0000;\n    position: absolute;\n    translate: -50% -50%;\n    scale: .8;\n\n    &[data-orientation=\"horizontal\"] {\n      top: 50%;\n      left: var(--media-slider-fill);\n    }\n\n    &[data-orientation=\"vertical\"] {\n      top: calc(100% - var(--media-slider-fill));\n      left: 50%;\n    }\n\n    &:focus-visible {\n      outline-color: oklch(from currentColor l c h / .15);\n      outline-offset: 0;\n      opacity: 1;\n    }\n\n    &:after {\n      content: \"\";\n      border-radius: inherit;\n      position: absolute;\n      inset: -4px;\n      box-shadow: 0 0 0 2px;\n    }\n\n    &:not(:focus-visible):after {\n      opacity: 0;\n      scale: .5;\n    }\n\n    &.media-slider__thumb--persistent {\n      opacity: 1;\n      scale: 1;\n    }\n\n    @media (hover: hover) and (pointer: fine) {\n      &:hover {\n        outline-color: oklch(from currentColor l c h / .15);\n        outline-offset: 0;\n      }\n    }\n\n    @media (prefers-reduced-motion: no-preference) {\n      transition-timing-function: ease-out;\n      transition-duration: var(--media-track-transition-duration);\n      transition-property: opacity, outline-offset, left, top, scale;\n\n      &:after {\n        transition-property: opacity, scale;\n        transition-duration: .15s;\n        transition-timing-function: ease-out;\n      }\n    }\n  }\n\n  @media (hover: hover) and (pointer: fine) {\n    &:hover .media-slider__thumb {\n      opacity: 1;\n      scale: 1;\n    }\n  }\n\n  &[data-dragging] .media-slider__thumb {\n    opacity: 1;\n    scale: .9;\n\n    @media (prefers-reduced-motion: no-preference) {\n      transition-property: opacity, outline-offset, scale;\n    }\n\n    &[data-orientation=\"horizontal\"] {\n      left: var(--media-slider-pointer);\n    }\n\n    &[data-orientation=\"vertical\"] {\n      top: calc(100% - var(--media-slider-pointer));\n    }\n  }\n\n  & .media-slider__preview {\n    --media-max-size-factor: 36;\n    --media-max-size: min(calc(var(--media-spacing) * var(--media-max-size-factor)), 100cqi);\n    min-width: var(--media-max-size);\n    height: calc(var(--media-spacing) * 1);\n\n    @container media-root (width > 42rem) {\n      --media-max-size-factor: 48;\n    }\n\n    & .media-slider__thumbnail, & .media-slider__value {\n      max-width: var(--media-max-size);\n      opacity: 0;\n      filter: blur(8px);\n      transform-origin: bottom;\n      scale: .8;\n      translate: -50% calc(var(--media-spacing) * 2);\n      transition-duration: .15s;\n      transition-timing-function: ease-out;\n      position: absolute;\n      left: 50%;\n    }\n\n    & .media-slider__thumbnail {\n      --media-thumbnail-max-width: var(--media-max-size);\n      --media-thumbnail-max-height: var(--media-max-size);\n      bottom: calc(100% + (var(--media-spacing) * 9));\n    }\n\n    & .media-slider__value {\n      bottom: calc(100% + (var(--media-spacing) * 10.5));\n      flex-direction: column;\n      align-items: center;\n      display: flex;\n    }\n\n    & .media-slider__chapter-title {\n      min-width: 0;\n      max-width: var(--media-max-size);\n      padding-inline: calc(var(--media-spacing) * 6);\n      text-overflow: ellipsis;\n      white-space: nowrap;\n      overflow: hidden;\n\n      &:empty {\n        display: none;\n      }\n    }\n\n    &:before {\n      z-index: 1;\n      width: calc(var(--media-spacing) * 1);\n      height: calc(var(--media-spacing) * 1);\n      pointer-events: none;\n      content: \"\";\n      box-shadow: 0 0 0 1px var(--media-shadow-current-color, oklch(0% 0 0 / .15)),\n        0 1px 2px 0 oklch(0% 0 0 / .35);\n      opacity: 0;\n      background-color: currentColor;\n      border-radius: 100%;\n      transition-property: opacity, scale;\n      transition-duration: .2s;\n      transition-timing-function: ease-out;\n      position: absolute;\n      top: 50%;\n      left: 50%;\n      translate: -50% -50%;\n      scale: .5;\n    }\n  }\n\n  &:is([data-pointing], :has(:focus-visible)) .media-slider__preview :is(.media-slider__value, .media-slider__thumbnail), & .media-slider__preview[data-pointing]:not([data-dragging]):before {\n    opacity: 1;\n    filter: blur();\n    scale: 1;\n  }\n}\n\n.media-default-skin {\n  --media-popup-transition: opacity var(--media-popup-transition-timing-function) var(--media-popup-transition-duration),\n    filter var(--media-popup-transition-timing-function) var(--media-popup-transition-duration),\n    transform var(--media-popup-transition-timing-function) var(--media-popup-transition-duration),\n    scale var(--media-popup-transition-timing-function) var(--media-popup-transition-duration);\n}\n\n.media-default-skin .media-popover, .media-default-skin .media-tooltip {\n  --media-popup-translate-distance: calc(.5 * var(--media-internal-scale-unit));\n  color: inherit;\n  transition: var(--media-popup-transition);\n  border: 0;\n  margin: 0;\n  overflow: visible;\n\n  &[data-starting-style], &[data-ending-style] {\n    opacity: 0;\n    filter: blur(4px);\n    transform: translate(var(--media-popup-translate-x-distance, 0), var(--media-popup-translate-y-distance, 0));\n    scale: .95;\n  }\n\n  &[data-ending-style] {\n    transition-duration: max(0s, calc(var(--media-popup-transition-duration) - 50ms));\n    transform: none;\n  }\n\n  &[data-side=\"top\"] {\n    --media-popup-translate-y-distance: var(--media-popup-translate-distance);\n    transform-origin: bottom;\n  }\n\n  &[data-side=\"bottom\"] {\n    --media-popup-translate-y-distance: calc(var(--media-popup-translate-distance) * -1);\n    transform-origin: top;\n  }\n\n  &[data-side=\"left\"] {\n    --media-popup-translate-x-distance: var(--media-popup-translate-distance);\n    transform-origin: 100%;\n  }\n\n  &[data-side=\"right\"] {\n    --media-popup-translate-x-distance: calc(var(--media-popup-translate-distance) * -1);\n    transform-origin: 0;\n  }\n\n  &:before {\n    pointer-events: inherit;\n    content: \"\";\n    position: absolute;\n  }\n\n  &[data-side=\"top\"]:before, &[data-side=\"bottom\"]:before {\n    width: 100%;\n    inset-inline: 0;\n  }\n\n  &[data-side=\"top\"]:before {\n    top: 100%;\n  }\n\n  &[data-side=\"bottom\"]:before {\n    bottom: 100%;\n  }\n\n  &[data-side=\"left\"]:before, &[data-side=\"right\"]:before {\n    height: 100%;\n    inset-block: 0;\n  }\n\n  &[data-side=\"left\"]:before {\n    left: 100%;\n  }\n\n  &[data-side=\"right\"]:before {\n    right: 100%;\n  }\n}\n\n.media-default-skin .media-popover {\n  &[data-side=\"top\"]:before, &[data-side=\"bottom\"]:before {\n    height: var(--media-popover-side-offset);\n  }\n\n  &[data-side=\"left\"]:before, &[data-side=\"right\"]:before {\n    width: var(--media-popover-side-offset);\n  }\n}\n\n.media-default-skin .media-popover--volume {\n  padding: calc(var(--media-spacing) * 3) 0;\n  border-radius: 3.40282e38px;\n\n  &:has(media-volume-slider[data-hidden]) {\n    display: none;\n  }\n}\n\n.media-default-skin .media-tooltip {\n  padding: calc(var(--media-spacing) * 1) calc(var(--media-spacing) * 2.5);\n  font-size: var(--media-font-size-base);\n  white-space: nowrap;\n  border-radius: 3.40282e38px;\n\n  &[data-open] {\n    column-gap: calc(var(--media-spacing) * 1);\n    align-items: center;\n    display: flex;\n  }\n\n  &[data-side=\"top\"]:before, &[data-side=\"bottom\"]:before {\n    height: var(--media-tooltip-side-offset);\n  }\n\n  &[data-side=\"left\"]:before, &[data-side=\"right\"]:before {\n    width: var(--media-tooltip-side-offset);\n  }\n\n  & .media-tooltip__kbd {\n    min-width: 1.5em;\n    font-family: inherit;\n    font-size: var(--media-font-size-small);\n    text-align: center;\n    background-color: oklch(from currentColor l c h / .3);\n    border-radius: calc(var(--media-spacing) * 1);\n    padding: .1em;\n    font-weight: 600;\n    line-height: 1.25;\n  }\n}\n\n.media-default-skin .media-menu {\n  --media-menu-transition-duration: .25s;\n  --media-menu-max-height: calc(var(--media-spacing) * 56);\n  --media-menu-padding: calc(var(--media-spacing) * 1);\n  --media-menu-border-radius: calc(var(--media-spacing) * 3);\n  --media-menu-item-border-radius: calc(var(--media-menu-border-radius) - var(--media-menu-padding));\n  box-sizing: border-box;\n  min-width: max-content;\n  max-width: var(--media-menu-available-width, none);\n  max-height: min(var(--media-menu-available-height, var(--media-menu-max-height)), var(--media-menu-max-height));\n  padding: var(--media-menu-padding);\n  overscroll-behavior: none;\n  border-radius: var(--media-menu-border-radius);\n  overflow: auto;\n\n  @media (prefers-reduced-motion: reduce) {\n    --media-menu-transition-duration: 0s;\n  }\n\n  & > .media-menu__panel {\n    --media-menu-content-enter-translate: 100%;\n    inset-inline: 0;\n    z-index: 10;\n    max-height: inherit;\n    padding: var(--media-menu-padding);\n    overscroll-behavior: none;\n    transition-timing-function: ease-out;\n    transition-duration: var(--media-menu-transition-duration);\n    outline: none;\n    transition-property: translate, filter;\n    position: absolute;\n    top: 0;\n    overflow: auto;\n    translate: 0;\n\n    &:where([data-starting-style], [data-ending-style]) {\n      pointer-events: none;\n      filter: blur(8px);\n      translate: var(--media-menu-content-enter-translate) 0;\n      overflow: hidden;\n    }\n\n    &:dir(rtl):where([data-starting-style], [data-ending-style]) {\n      --media-menu-content-enter-translate: -100%;\n    }\n  }\n\n  & .media-menu__separator {\n    margin-block: calc(var(--media-spacing) * 1);\n    border-bottom: 1px solid oklch(0% 0 0 / .1);\n    box-shadow: 0 1px oklch(100% 0 0 / .075);\n  }\n\n  & .media-menu__content, & .media-menu__group {\n    anchor-scope: --menu-item-highlight-anchor;\n    gap: calc(var(--media-spacing) * .5);\n    flex-direction: column;\n    display: flex;\n\n    @supports (top: anchor(top)) {\n      &:before {\n        position-anchor: --menu-item-highlight-anchor;\n        inset: anchor(inside);\n        overflow-anchor: none;\n        pointer-events: none;\n        content: \"\";\n        background-color: var(--media-accent-background-color);\n        border-radius: var(--media-menu-item-border-radius);\n        transition: inset .1s ease-in-out;\n        position: absolute;\n      }\n\n      &:has([data-highlighted=\"\"]):before {\n        transition-duration: 0s;\n      }\n    }\n  }\n\n  & .media-menu__item, & .media-menu__back {\n    gap: calc(var(--media-spacing) * 1.5);\n    padding: calc(var(--media-spacing) * 1.5) calc(var(--media-spacing) * 2);\n    text-align: start;\n    white-space: nowrap;\n    text-shadow: 0 1px 0 var(--media-shadow-current-color);\n    cursor: pointer;\n    user-select: none;\n    outline-offset: -2px;\n    border-radius: var(--media-menu-item-border-radius);\n    outline: 2px solid #0000;\n    align-items: center;\n    transition: background-color .1s ease-in-out, color .1s ease-in-out;\n    display: flex;\n    position: relative;\n\n    & .media-icon {\n      color: oklch(from currentColor l c h / .65);\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n      flex-shrink: 0;\n    }\n\n    &:focus-visible {\n      outline-color: var(--media-focus-ring-color);\n      outline-offset: 2px;\n    }\n\n    &:hover, &[data-highlighted] {\n      color: var(--media-internal-accent-text-color);\n      background-color: var(--media-accent-background-color);\n\n      & .media-icon {\n        color: inherit;\n      }\n    }\n\n    @supports (top: anchor(top)) {\n      transition-duration: 50ms;\n\n      &:hover, &[data-highlighted] {\n        transition-duration: .2s;\n      }\n    }\n  }\n\n  & .media-menu__indicator {\n    margin-inline: auto calc(var(--media-spacing) * -1);\n    opacity: 0;\n    flex-shrink: 0;\n\n    & .media-icon {\n      filter: drop-shadow(0 1px 0 var(--media-shadow-current-color));\n    }\n  }\n\n  & .media-menu__item {\n    font-variant-numeric: tabular-nums;\n    color: inherit;\n    justify-content: space-between;\n\n    &[aria-disabled=\"true\"] {\n      pointer-events: none;\n      cursor: not-allowed;\n      opacity: .5;\n    }\n\n    &[aria-checked=\"true\"] .media-menu__indicator {\n      opacity: 1;\n    }\n\n    &[data-availability=\"unavailable\"], &[data-availability=\"unsupported\"] {\n      display: none;\n    }\n\n    &[data-highlighted] {\n      @supports (top: anchor(top)) {\n        anchor-name: --menu-item-highlight-anchor;\n        background-color: #0000;\n      }\n    }\n  }\n\n  & .media-menu__tier {\n    padding-inline-start: calc(var(--media-spacing) * .5);\n    font-size: var(--media-font-size-tiny);\n    color: oklch(from currentColor l c h / .7);\n    padding-top: 1px;\n    font-weight: 600;\n    line-height: 1;\n  }\n\n  & .media-menu__back {\n    width: 100%;\n    margin-bottom: calc(var(--media-spacing) * .5);\n  }\n\n  & .media-menu__hint {\n    gap: calc(var(--media-spacing) * 1);\n    min-width: 0;\n    color: oklch(from currentColor l c h / .65);\n    align-items: center;\n    margin-inline-start: auto;\n    padding-inline-start: calc(var(--media-spacing) * 2);\n    display: inline-flex;\n  }\n\n  & .media-menu__hint-label {\n    max-width: calc(var(--media-spacing) * 24);\n    text-overflow: ellipsis;\n    white-space: nowrap;\n    overflow: hidden;\n  }\n\n  & .media-menu__chevron {\n    width: calc(var(--media-spacing) * 3.5);\n    height: calc(var(--media-spacing) * 3.5);\n  }\n\n  &.media-menu--settings {\n    width: var(--media-menu-width);\n    min-width: calc(var(--media-spacing) * 44);\n    height: var(--media-menu-height);\n    transition: var(--media-popup-transition),\n      width var(--media-popup-transition-timing-function) var(--media-menu-transition-duration),\n      height var(--media-popup-transition-timing-function) var(--media-menu-transition-duration);\n    overflow: hidden;\n\n    & > .media-menu__content {\n      --media-menu-content-exit-translate: -100%;\n      transition: translate var(--media-menu-transition-duration) ease-out,\n        filter var(--media-menu-transition-duration) ease-out;\n      translate: 0;\n\n      &:dir(rtl) {\n        --media-menu-content-exit-translate: 100%;\n      }\n    }\n\n    & > .media-menu__content[data-child-open] {\n      filter: blur(8px);\n      translate: var(--media-menu-content-exit-translate) 0;\n    }\n\n    & > .media-menu__content[data-child-open]:before, &:has( > .media-menu__panel[data-ending-style]) > .media-menu__content:before {\n      display: none;\n    }\n\n    &[data-starting-style], &[data-ending-style] {\n      transition: var(--media-popup-transition);\n    }\n  }\n}\n\n.media-default-skin {\n  --media-caption-track-duration: var(--media-controls-transition-duration);\n  --media-caption-track-delay: 25ms;\n  --media-caption-track-y: calc(var(--media-spacing) * -2);\n\n  &:has(.media-controls[data-visible]) {\n    --media-caption-track-y: calc(var(--media-spacing) * -14);\n  }\n}\n\n.media-default-skin video::-webkit-media-text-track-container {\n  z-index: 1;\n  scale: .98;\n  translate: 0 var(--media-caption-track-y);\n  transition: translate var(--media-caption-track-duration) ease-out;\n  transition-delay: var(--media-caption-track-delay);\n  font-family: inherit;\n}\n\n.media-default-skin .media-input-indicator {\n  color: oklch(100% 0 0);\n  pointer-events: none;\n  grid-template-columns: 1fr 1fr 1fr;\n  place-items: center;\n  display: grid;\n  position: absolute;\n  inset: 0;\n}\n\n.media-default-skin {\n  & .media-volume-indicator, & .media-status-indicator--state {\n    --media-surface-background-color: oklch(0% 0 0 / .25);\n    top: calc(var(--media-spacing) * 3);\n    color: inherit;\n    pointer-events: none;\n    transform-origin: top;\n    border-radius: 3.40282e38px;\n    font-weight: 500;\n    transition-duration: .1s;\n    transition-timing-function: ease-out;\n    position: absolute;\n\n    & .media-volume-indicator__content, & .media-status-indicator__content {\n      gap: calc(var(--media-spacing) * 2);\n      width: 100%;\n      padding: calc(var(--media-spacing) * 1) calc(var(--media-spacing) * 2.5);\n      justify-content: space-between;\n      align-items: center;\n      display: flex;\n\n      & * {\n        mix-blend-mode: difference;\n      }\n    }\n\n    & .media-icon {\n      flex-shrink: 0;\n      display: none;\n    }\n\n    & .media-volume-indicator__value, & .media-status-indicator__value {\n      margin-left: auto;\n    }\n\n    @media (pointer: coarse) {\n      will-change: scale, translate, opacity;\n      transition-property: scale, translate, opacity;\n    }\n\n    @media (pointer: fine) and (prefers-reduced-motion: no-preference) {\n      will-change: scale, translate, filter, opacity;\n      transition-property: scale, translate, filter, opacity;\n    }\n\n    @media (prefers-reduced-transparency: reduce) or (prefers-contrast: more) {\n      --media-surface-background-color: oklch(0% 0 0);\n    }\n\n    &[data-starting-style], &[data-ending-style] {\n      opacity: 0;\n      transition-duration: .25s;\n      transition-timing-function: ease-in;\n\n      @media (pointer: fine) and (prefers-reduced-motion: no-preference) {\n        filter: blur(8px);\n        scale: .9;\n      }\n    }\n\n    &[data-ending-style] {\n      @media (prefers-reduced-motion: no-preference) {\n        translate: 0 -25%;\n      }\n    }\n  }\n\n  & .media-seek-indicator, & .media-status-indicator--playback {\n    padding: calc(var(--media-spacing) * 4);\n    text-align: center;\n    grid-area: 1 / 2;\n    place-content: center;\n    display: grid;\n  }\n}\n\n.media-default-skin .media-volume-indicator {\n  width: min(80%, calc(var(--media-spacing) * 48));\n  transform: translateX(0);\n\n  & .media-volume-indicator__content {\n    background-image: linear-gradient(currentColor, currentColor);\n    background-position: 0;\n    background-repeat: no-repeat;\n    background-size: var(--media-volume-fill, 0%) 100%;\n    border-radius: inherit;\n    transition: background-size .2s linear;\n  }\n\n  &[data-level=\"high\"] .media-icon--volume-high, &[data-level=\"low\"] .media-icon--volume-low, &[data-level=\"off\"] .media-icon--volume-off {\n    display: block;\n  }\n\n  @media (prefers-reduced-motion: no-preference) {\n    &[data-min]:not([data-starting-style], [data-ending-style]), &[data-max]:not([data-starting-style], [data-ending-style]) {\n      transition: transform .3s linear(0, -24 20%, 16 40%, -8 60%, 4 80%, 1);\n      transform: translateX(.25px);\n    }\n  }\n}\n\n.media-default-skin .media-status-indicator--state {\n  &[data-status=\"captions-on\"] .media-icon--captions-on, &[data-status=\"captions-off\"] .media-icon--captions-off, &[data-status=\"fullscreen\"] .media-icon--fullscreen-enter, &[data-status=\"exit-fullscreen\"] .media-icon--fullscreen-exit, &[data-status=\"pip\"] .media-icon--pip-enter, &[data-status=\"exit-pip\"] .media-icon--pip-exit {\n    display: block;\n  }\n}\n\n.media-default-skin .media-status-indicator--playback {\n  backdrop-filter: blur(8px);\n  background: oklch(0% 0 0 / .35);\n  border-radius: 100%;\n  transition-property: opacity, scale;\n  transition-duration: .2s;\n  transition-timing-function: ease-out;\n\n  & .media-icon {\n    width: calc(var(--media-icon-size) * 1.5);\n    height: calc(var(--media-icon-size) * 1.5);\n    opacity: 0;\n    grid-area: 1 / 1;\n    transition-property: opacity, scale;\n    transition-duration: .15s;\n    transition-timing-function: ease-out;\n    scale: 0;\n\n    &.media-icon--play {\n      translate: 1px;\n    }\n  }\n\n  &[data-status=\"pause\"] .media-icon--pause, &[data-status=\"play\"] .media-icon--play {\n    opacity: 1;\n    scale: 1;\n  }\n\n  &[data-starting-style], &[data-ending-style] {\n    opacity: 0;\n    scale: .85;\n  }\n\n  &[data-ending-style] {\n    transition-duration: .1s;\n    transition-timing-function: ease-in;\n  }\n\n  @media (prefers-reduced-motion: reduce) {\n    transition-property: opacity;\n    transition-duration: 50ms;\n\n    &[data-starting-style], &[data-ending-style], & .media-icon {\n      scale: 1;\n    }\n\n    & .media-icon {\n      transition-property: opacity;\n      transition-duration: 50ms;\n    }\n  }\n}\n\n.media-default-skin .media-seek-indicator {\n  gap: calc(var(--media-spacing) * 1);\n\n  & .media-seek-indicator__value {\n    font-variant-numeric: tabular-nums;\n  }\n\n  @container media-root (width > 24rem) {\n    padding: calc(var(--media-spacing) * 6);\n  }\n\n  &[data-direction=\"backward\"] {\n    grid-column: 1;\n    justify-self: left;\n  }\n\n  &[data-direction=\"forward\"] {\n    grid-column: 3;\n    justify-self: right;\n  }\n\n  & .media-icon--seek {\n    width: calc(var(--media-icon-size) * 1.5);\n    height: calc(var(--media-icon-size) * 1.5);\n    display: block;\n  }\n\n  &[data-direction=\"backward\"] .media-icon--seek {\n    scale: -1 1;\n  }\n\n  @media (prefers-reduced-motion: no-preference) {\n    & .media-icon--seek {\n      transition-property: translate, opacity;\n      transition-duration: .2s;\n      transition-timing-function: ease-in-out;\n    }\n\n    &[data-starting-style] .media-icon--seek, &[data-ending-style] .media-icon--seek {\n      opacity: 0;\n    }\n\n    &[data-direction=\"forward\"][data-starting-style] .media-icon--seek {\n      translate: -60%;\n    }\n\n    &[data-direction=\"backward\"][data-starting-style] .media-icon--seek {\n      translate: 60%;\n    }\n  }\n}\n\n.media-button--play .media-icon, .media-button--mute .media-icon, .media-button--fullscreen .media-icon, .media-button--pip .media-icon, .media-button--cast .media-icon, .media-button--airplay .media-icon, .media-button--captions .media-icon {\n  opacity: 0;\n}\n\n.media-button--play .media-icon {\n  scale: 0;\n}\n\n.media-button--play[data-ended] .media-icon--restart, .media-button--play:not([data-ended])[data-paused] .media-icon--play, .media-button--play:not([data-ended]):not([data-started]) .media-icon--play, .media-button--play[data-started]:not([data-paused]):not([data-ended]) .media-icon--pause, .media-button--mute[data-muted] .media-icon--volume-off, .media-button--mute:not([data-muted])[data-volume-level=\"low\"] .media-icon--volume-low, .media-button--mute:not([data-muted]):not([data-volume-level=\"low\"]) .media-icon--volume-high, .media-button--fullscreen:not([data-fullscreen]) .media-icon--fullscreen-enter, .media-button--fullscreen[data-fullscreen] .media-icon--fullscreen-exit, .media-button--pip:not([data-pip]) .media-icon--pip-enter, .media-button--pip[data-pip] .media-icon--pip-exit, .media-button--cast:not([data-cast-state=\"connected\"]) .media-icon--cast-enter, .media-button--cast[data-cast-state=\"connected\"] .media-icon--cast-exit, .media-button--airplay:not([data-airplay-state=\"connected\"]) .media-icon--airplay-enter, .media-button--airplay[data-airplay-state=\"connected\"] .media-icon--airplay-exit, .media-button--captions:not([data-active]) .media-icon--captions-off, .media-button--captions[data-active] .media-icon--captions-on {\n  opacity: 1;\n  scale: 1;\n}\n\n.media-button--airplay:not([data-airplay-state=\"connected\"]) {\n  --media-icon-airplay-fill-animation: none;\n  --media-icon-airplay-triangle-animation: none;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .media-button--airplay {\n    --media-icon--airplay__fill-animation: none;\n    --media-icon--airplay__triangle-animation: none;\n  }\n}\n\n.media-default-skin--video {\n  --media-default-accent-color: oklch(100% 0 0);\n  --media-border-color: light-dark(oklch(0% 0 0 / .1), oklch(100% 0 0 / .15));\n  --media-focus-ring-color: light-dark(oklch(0% 0 0), oklch(100% 0 0));\n  --media-video-border-radius: var(--media-container-border-radius);\n  --media-surface-background-color: oklch(100% 0 0 / .1);\n  --media-surface-inner-border-color: oklch(100% 0 0 / .1);\n  --media-surface-outer-border-color: oklch(0% 0 0 / .1);\n  --media-surface-shadow-color: oklch(0% 0 0 / .15);\n  --media-surface-backdrop-filter: blur(16px) saturate(1.5);\n  --media-controls-transition-duration: .1s;\n  --media-controls-transition-timing-function: ease-out;\n  --media-dialog-transition-duration: .35s;\n  --media-dialog-transition-delay: .1s;\n  --media-dialog-transition-timing-function: ease-out;\n  --media-popup-transition-duration: .1s;\n  --media-popup-transition-timing-function: ease-out;\n  background: oklch(0% 0 0);\n  overflow: clip;\n\n  @media (prefers-reduced-motion: reduce) {\n    --media-dialog-transition-duration: 50ms;\n    --media-dialog-transition-delay: 0s;\n    --media-popup-transition-duration: 0s;\n\n    & .media-dialog__popup {\n      transition-property: opacity;\n      scale: 1;\n    }\n  }\n\n  @media (prefers-reduced-transparency: reduce) or (prefers-contrast: more) {\n    --media-surface-background-color: oklch(0% 0 0);\n    --media-surface-inner-border-color: oklch(100% 0 0 / .25);\n    --media-surface-outer-border-color: transparent;\n  }\n\n  &:has(.media-controls--root:not([data-visible])) {\n    @media (pointer: fine) {\n      --media-controls-transition-duration: .3s;\n    }\n\n    @media (pointer: coarse) {\n      --media-controls-transition-duration: .15s;\n    }\n\n    @media (prefers-reduced-motion: reduce) {\n      --media-controls-transition-duration: 50ms;\n    }\n  }\n\n  &:after {\n    z-index: 10;\n    pointer-events: none;\n    content: \"\";\n    border-radius: inherit;\n    box-shadow: inset 0 0 0 1px var(--media-border-color);\n    position: absolute;\n    inset: 0;\n  }\n\n  &:fullscreen {\n    --media-container-border-radius: 0;\n\n    &:after {\n      display: none;\n    }\n\n    @media (width >= 1280px) {\n      --media-scale: 1.25;\n    }\n\n    @media (width >= 1536px) {\n      --media-scale: 1.5;\n    }\n\n    @media (width >= 1920px) {\n      --media-scale: 1.75;\n    }\n  }\n\n  & * {\n    --media-focus-ring-color: oklch(100% 0 0);\n  }\n}\n\n.media-default-skin--video .media-dialog__popup {\n  z-index: 20;\n  gap: calc(var(--media-spacing) * 3);\n  width: 100%;\n  max-width: calc(var(--media-spacing) * 72);\n  padding: calc(var(--media-spacing) * 3);\n  color: oklch(100% 0 0);\n  text-shadow: 0 1px oklch(0% 0 0 / .25);\n  border-radius: calc(var(--media-spacing) * 7);\n  transition-delay: var(--media-dialog-transition-delay);\n  transition-timing-function: var(--media-dialog-transition-timing-function);\n  transition-duration: var(--media-dialog-transition-duration);\n  flex-direction: column;\n  transition-property: opacity, scale;\n  display: flex;\n  position: absolute;\n  top: 50%;\n  left: 50%;\n  translate: -50% -50%;\n}\n\n.media-default-skin--video .media-dialog__popup[data-starting-style], .media-default-skin--video .media-dialog__popup[data-ending-style], .media-default-skin--video media-error-dialog[data-starting-style] .media-dialog__popup, .media-default-skin--video media-error-dialog[data-ending-style] .media-dialog__popup {\n  opacity: 0;\n  scale: .95;\n}\n\n.media-default-skin--video .media-dialog__popup[data-ending-style], .media-default-skin--video media-error-dialog[data-ending-style] .media-dialog__popup {\n  transition-delay: 0s;\n}\n\n.media-default-skin--video .media-dialog__content {\n  gap: calc(var(--media-spacing) * 2);\n  padding: calc(var(--media-spacing) * 2) calc(var(--media-spacing) * 2) calc(var(--media-spacing) * 1.5);\n  text-shadow: inherit;\n  flex-direction: column;\n  display: flex;\n}\n\n.media-default-skin--video .media-dialog__title {\n  font-size: var(--media-font-size-medium);\n}\n\n.media-default-skin--video .media-slider__value {\n  text-shadow: 0 1px 0 var(--media-shadow-current-color);\n}\n\n.media-default-skin--video .media-controls--root {\n  --media-inset-factor: 2;\n  --media-inset: calc(var(--media-spacing) * var(--media-inset-factor));\n  --media-base-boundary-offset: var(--media-inset-factor);\n  z-index: 10;\n  color: oklch(100% 0 0);\n  transition-timing-function: var(--media-controls-transition-timing-function);\n  transition-duration: calc(var(--media-controls-transition-duration) / 2);\n  display: contents;\n\n  & .media-controls--primary, & .media-controls--secondary {\n    position: absolute;\n  }\n\n  & .media-controls--primary {\n    z-index: 20;\n  }\n\n  & .media-controls--secondary {\n    z-index: 10;\n  }\n\n  & .media-controls--primary {\n    inset-inline: var(--media-inset);\n    bottom: var(--media-inset);\n    transform-origin: bottom;\n  }\n\n  & .media-controls--secondary {\n    top: var(--media-inset);\n    right: var(--media-inset);\n    transform-origin: top;\n    container-type: normal;\n  }\n\n  & .media-time-controls {\n    padding-inline: calc(var(--media-spacing) * 2);\n    flex: 1;\n  }\n\n  @container media-root (width < 32rem) {\n    & .media-controls--primary, & .media-controls--secondary {\n      transition-timing-function: inherit;\n      transition-duration: inherit;\n\n      @media (pointer: fine) {\n        transition-property: filter, opacity, scale, translate;\n      }\n\n      @media (pointer: coarse) {\n        transition-property: opacity, scale, translate;\n      }\n    }\n\n    &:after {\n      display: none;\n    }\n\n    &:not([data-visible]) {\n      & .media-controls--primary, & .media-controls--secondary {\n        pointer-events: none;\n        opacity: 0;\n        transition-duration: var(--media-controls-transition-duration);\n        scale: .95;\n\n        @media (pointer: fine) and (prefers-reduced-motion: no-preference) {\n          filter: blur(8px);\n        }\n\n        @media (prefers-reduced-motion: reduce) {\n          scale: 1;\n        }\n      }\n\n      & .media-controls--primary {\n        @media (prefers-reduced-motion: no-preference) {\n          translate: 0 4px;\n        }\n      }\n\n      & .media-controls--secondary {\n        @media (prefers-reduced-motion: no-preference) {\n          translate: 0 -4px;\n        }\n      }\n    }\n\n    & .media-button--captions {\n      display: none;\n    }\n  }\n\n  @container media-root (width >= 32rem) {\n    inset-inline: var(--media-inset);\n    bottom: var(--media-inset);\n    transform-origin: bottom;\n    display: flex;\n    position: absolute;\n\n    & .media-controls--primary, & .media-controls--secondary {\n      display: contents;\n\n      &:after {\n        display: none;\n      }\n    }\n\n    &:not([data-visible]) {\n      pointer-events: none;\n      opacity: 0;\n      transition-duration: var(--media-controls-transition-duration);\n      scale: .95;\n\n      @media (pointer: fine) and (prefers-reduced-motion: no-preference) {\n        filter: blur(8px);\n      }\n\n      @media (prefers-reduced-motion: reduce) {\n        scale: 1;\n      }\n\n      @media (prefers-reduced-motion: no-preference) {\n        translate: 0 4px;\n      }\n    }\n\n    & .media-time-controls {\n      padding-inline: calc(var(--media-spacing) * 3);\n    }\n  }\n\n  @media (pointer: fine) {\n    transition-property: filter, opacity, scale, translate;\n  }\n\n  @media (pointer: coarse) {\n    transition-property: opacity, scale, translate;\n  }\n\n  @container media-root (width > 42rem) {\n    --media-inset-factor: 3;\n  }\n}\n\n.media-default-skin--video:has(.media-controls--root:not([data-visible])) {\n  cursor: none;\n}\n\n.media-default-skin--video .media-slider__track {\n  background-color: oklch(100% 0 0 / .2);\n}\n";
-//#endregion
-//#region node_modules/@videojs/html/dist/default/presets/video/skin.js
-function getTemplateHTML() {
-	return `<media-container class="media-default-skin media-default-skin--video"><slot name="media"></slot><slot></slot><media-poster><slot name="poster"><img alt="" decoding="async"></slot></media-poster><media-buffering-indicator class="media-buffering-indicator"> ${renderIcon("spinner", { class: "media-icon" })} </media-buffering-indicator><media-error-dialog><media-dialog-backdrop class="media-dialog__backdrop"></media-dialog-backdrop><media-dialog-popup class="media-dialog__popup media-surface"><div class="media-dialog__content"><media-dialog-title class="media-dialog__title"></media-dialog-title><media-dialog-description class="media-dialog__description"></media-dialog-description></div><div class="media-dialog__actions"><media-dialog-close class="media-button media-button--primary"></media-dialog-close></div></media-dialog-popup></media-error-dialog><media-controls><media-controls-backdrop class="media-controls__backdrop"></media-controls-backdrop><media-controls-content class="media-surface media-controls media-controls--root"><media-tooltip-group><media-controls-group class="media-surface media-controls media-controls--primary"><div class="media-button-group"><media-play-button commandfor="play-tooltip" class="media-button media-button--subtle media-button--icon media-button--play"> ${renderIcon("restart", { class: "media-icon media-icon--restart" })} ${renderIcon("play", { class: "media-icon media-icon--play" })} ${renderIcon("pause", { class: "media-icon media-icon--pause" })} </media-play-button><media-tooltip id="play-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip><media-mute-button commandfor="video-volume-popover" class="media-button media-button--subtle media-button--icon media-button--mute"> ${renderIcon("volume-off", { class: "media-icon media-icon--volume-off" })} ${renderIcon("volume-low", { class: "media-icon media-icon--volume-low" })} ${renderIcon("volume-high", { class: "media-icon media-icon--volume-high" })} </media-mute-button><media-popover id="video-volume-popover" open-on-hover delay="200" close-delay="100" side="top" class="media-surface media-popover media-popover--volume"><media-volume-slider class="media-slider" orientation="vertical" thumb-alignment="edge"><media-slider-track class="media-slider__track"><media-slider-fill class="media-slider__fill"></media-slider-fill></media-slider-track><media-slider-thumb class="media-slider__thumb media-slider__thumb--persistent"></media-slider-thumb></media-volume-slider></media-popover></div><div class="media-time-controls"><media-time type="current" class="media-time"></media-time><media-time-slider class="media-slider"><media-time-slider-chapters class="media-slider__chapters"><template><div class="media-slider__chapter"><media-slider-track class="media-slider__track media-slider__chapter-track"><media-slider-buffer class="media-slider__buffer"></media-slider-buffer><media-slider-fill class="media-slider__fill"></media-slider-fill></media-slider-track></div></template></media-time-slider-chapters><media-slider-thumb class="media-slider__thumb"></media-slider-thumb><media-slider-preview overflow="visible" class="media-slider__preview"><div class="media-surface media-thumbnail media-slider__thumbnail"><media-slider-thumbnail class="media-thumbnail__image"></media-slider-thumbnail> ${renderIcon("spinner", { class: "media-thumbnail__spinner media-icon" })} </div><div class="media-slider__value"><media-time-slider-chapter-title class="media-slider__chapter-title"></media-time-slider-chapter-title><media-slider-value type="pointer" class="media-time"></media-slider-value></div></media-slider-preview></media-time-slider><media-time toggle type="remaining" class="media-time"></media-time></div><div class="media-button-group"><media-captions-button commandfor="captions-tooltip" class="media-button media-button--subtle media-button--icon media-button--captions"> ${renderIcon("captions-off", { class: "media-icon media-icon--captions-off" })} ${renderIcon("captions-on", { class: "media-icon media-icon--captions-on" })} </media-captions-button><media-tooltip id="captions-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip><button id="settings-trigger" commandfor="settings-menu" aria-labelledby="settings-label" class="media-button media-button--subtle media-button--icon media-button--settings"> ${renderIcon("gear", { class: "media-icon media-icon--settings" })} ${renderText(settingsText, {
-		id: "settings-label",
-		class: "media-sr-only"
-	})} </button><media-menu id="settings-menu" side="top" align="center" class="media-surface media-popover media-menu media-menu--settings"><media-menu-content class="media-menu__content"><media-menu-item commandfor="settings-quality-menu" class="media-menu__item media-menu__item--submenu"> ${renderIcon("switches", { class: "media-icon" })} ${renderText(qualityText)} <span class="media-menu__hint"><bdi data-part="hint" dir="auto" class="media-menu__hint-label"></bdi> ${renderIcon("chevron", { class: "media-icon media-menu__chevron" })} </span></media-menu-item><media-menu-item commandfor="settings-audio-menu" class="media-menu__item media-menu__item--submenu"> ${renderIcon("speech", { class: "media-icon" })} ${renderText(audioText)} <span class="media-menu__hint"><bdi data-part="hint" dir="auto" class="media-menu__hint-label"></bdi> ${renderIcon("chevron", { class: "media-icon media-menu__chevron" })} </span></media-menu-item><media-menu-item commandfor="settings-speed-menu" class="media-menu__item media-menu__item--submenu"> ${renderIcon("speed", { class: "media-icon" })} ${renderText(speedText)} <span class="media-menu__hint"><bdi data-part="hint" dir="auto" class="media-menu__hint-label"></bdi> ${renderIcon("chevron", { class: "media-icon media-menu__chevron" })} </span></media-menu-item><media-menu-item commandfor="settings-captions-menu" class="media-menu__item media-menu__item--submenu"> ${renderIcon("captions-off", { class: "media-icon" })} ${renderText(captionsText)} <span class="media-menu__hint"><bdi data-part="hint" dir="auto" class="media-menu__hint-label"></bdi> ${renderIcon("chevron", { class: "media-icon media-menu__chevron" })} </span></media-menu-item></media-menu-content><media-menu-content id="settings-quality-menu" class="media-menu__panel"><media-menu-item class="media-menu__back"> ${renderIcon("chevron", { class: "media-icon media-menu__chevron media-icon--flipped" })} ${renderText(qualityText)} </media-menu-item><div class="media-menu__separator"></div><media-quality-radio-group class="media-menu__group"><template><media-menu-radio-item class="media-menu__item"><span><bdi data-part="label" dir="auto"></bdi><sup data-part="tier" class="media-menu__tier"></sup></span><span data-part="badge" class="media-badge"></span><media-menu-item-indicator force-mount class="media-menu__indicator"> ${renderIcon("check", { class: "media-icon" })} </media-menu-item-indicator></media-menu-radio-item></template></media-quality-radio-group></media-menu-content><media-menu-content id="settings-audio-menu" class="media-menu__panel"><media-menu-item class="media-menu__back"> ${renderIcon("chevron", { class: "media-icon media-menu__chevron media-icon--flipped" })} ${renderText(audioText)} </media-menu-item><div class="media-menu__separator"></div><media-audio-track-radio-group class="media-menu__group"><template><media-menu-radio-item class="media-menu__item"><bdi data-part="label" dir="auto"></bdi><media-menu-item-indicator force-mount class="media-menu__indicator"> ${renderIcon("check", { class: "media-icon" })} </media-menu-item-indicator></media-menu-radio-item></template></media-audio-track-radio-group></media-menu-content><media-menu-content id="settings-speed-menu" class="media-menu__panel"><media-menu-item class="media-menu__back"> ${renderIcon("chevron", { class: "media-icon media-menu__chevron media-icon--flipped" })} ${renderText(speedText)} </media-menu-item><div class="media-menu__separator"></div><media-playback-rate-radio-group class="media-menu__group"><template><media-menu-radio-item class="media-menu__item"><bdi data-part="label" dir="auto"></bdi><media-menu-item-indicator force-mount class="media-menu__indicator"> ${renderIcon("check", { class: "media-icon" })} </media-menu-item-indicator></media-menu-radio-item></template></media-playback-rate-radio-group></media-menu-content><media-menu-content id="settings-captions-menu" class="media-menu__panel"><media-menu-item class="media-menu__back"> ${renderIcon("chevron", { class: "media-icon media-menu__chevron media-icon--flipped" })} ${renderText(captionsText)} </media-menu-item><div class="media-menu__separator"></div><media-captions-radio-group class="media-menu__group"><template><media-menu-radio-item class="media-menu__item"><bdi data-part="label" dir="auto"></bdi><media-menu-item-indicator force-mount class="media-menu__indicator"> ${renderIcon("check", { class: "media-icon" })} </media-menu-item-indicator></media-menu-radio-item></template></media-captions-radio-group></media-menu-content></media-menu><media-tooltip id="settings-tooltip" trigger="settings-trigger" side="top" class="media-surface media-tooltip"> ${renderText(settingsText)} </media-tooltip></div></media-controls-group><media-controls-group class="media-surface media-controls media-controls--secondary"><div class="media-button-group"><media-cast-button commandfor="cast-tooltip" class="media-button media-button--subtle media-button--icon media-button--cast"> ${renderIcon("cast-enter", { class: "media-icon media-icon--cast-enter" })} ${renderIcon("cast-exit", { class: "media-icon media-icon--cast-exit" })} </media-cast-button><media-tooltip id="cast-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip><media-airplay-button commandfor="airplay-tooltip" class="media-button media-button--subtle media-button--icon media-button--airplay"> ${renderIcon("airplay-enter", { class: "media-icon media-icon--airplay-enter" })} ${renderIcon("airplay-exit", { class: "media-icon media-icon--airplay-exit" })} </media-airplay-button><media-tooltip id="airplay-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip><media-pip-button commandfor="pip-tooltip" class="media-button media-button--subtle media-button--icon media-button--pip"> ${renderIcon("pip-enter", { class: "media-icon media-icon--pip-enter" })} ${renderIcon("pip-exit", { class: "media-icon media-icon--pip-exit" })} </media-pip-button><media-tooltip id="pip-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip><media-fullscreen-button commandfor="fullscreen-tooltip" class="media-button media-button--subtle media-button--icon media-button--fullscreen"> ${renderIcon("fullscreen-enter", { class: "media-icon media-icon--fullscreen-enter" })} ${renderIcon("fullscreen-exit", { class: "media-icon media-icon--fullscreen-exit" })} </media-fullscreen-button><media-tooltip id="fullscreen-tooltip" side="top" class="media-surface media-tooltip"><media-tooltip-label></media-tooltip-label><media-tooltip-shortcut class="media-tooltip__kbd"></media-tooltip-shortcut></media-tooltip></div></media-controls-group></media-tooltip-group></media-controls-content></media-controls><media-hotkey keys="Space" action="togglePaused"></media-hotkey><media-hotkey keys="k" action="togglePaused"></media-hotkey><media-hotkey keys="m" action="toggleMuted"></media-hotkey><media-hotkey keys="f" action="toggleFullscreen"></media-hotkey><media-hotkey keys="c" action="toggleSubtitles"></media-hotkey><media-hotkey keys="i" action="togglePictureInPicture"></media-hotkey><media-hotkey keys="ArrowRight" action="seekStep" value="5"></media-hotkey><media-hotkey keys="ArrowLeft" action="seekStep" value="-5"></media-hotkey><media-hotkey keys="l" action="seekStep" value="10"></media-hotkey><media-hotkey keys="j" action="seekStep" value="-10"></media-hotkey><media-hotkey keys="ArrowUp" action="volumeStep" value="0.05"></media-hotkey><media-hotkey keys="ArrowDown" action="volumeStep" value="-0.05"></media-hotkey><media-hotkey keys="0-9" action="seekToPercent"></media-hotkey><media-hotkey keys="Home" action="seekToPercent" value="0"></media-hotkey><media-hotkey keys="End" action="seekToPercent" value="100"></media-hotkey><media-hotkey keys=">" action="speedUp"></media-hotkey><media-hotkey keys="<" action="speedDown"></media-hotkey><media-gesture type="tap" action="togglePaused" pointer="mouse" region="center"></media-gesture><media-gesture type="tap" action="toggleControls" pointer="touch"></media-gesture><media-gesture type="doubletap" action="seekStep" value="-10" region="left"></media-gesture><media-gesture type="doubletap" action="toggleFullscreen" region="center"></media-gesture><media-gesture type="doubletap" action="seekStep" value="10" region="right"></media-gesture><media-status-announcer class="media-sr-only"></media-status-announcer><div class="media-input-indicator"><media-volume-indicator hidden class="media-surface media-volume-indicator"><media-volume-indicator-fill class="media-volume-indicator__content"> ${renderIcon("volume-high", { class: "media-icon media-icon--volume-high" })} ${renderIcon("volume-low", { class: "media-icon media-icon--volume-low" })} ${renderIcon("volume-off", { class: "media-icon media-icon--volume-off" })} <media-volume-indicator-value class="media-volume-indicator__value"></media-volume-indicator-value></media-volume-indicator-fill></media-volume-indicator><media-status-indicator hidden actions="toggleSubtitles toggleFullscreen togglePictureInPicture" class="media-surface media-status-indicator media-status-indicator--state" ><div class="media-status-indicator__content"> ${renderIcon("captions-on", { class: "media-icon media-icon--captions-on" })} ${renderIcon("captions-off", { class: "media-icon media-icon--captions-off" })} ${renderIcon("fullscreen-enter", { class: "media-icon media-icon--fullscreen-enter" })} ${renderIcon("fullscreen-exit", { class: "media-icon media-icon--fullscreen-exit" })} ${renderIcon("pip-enter", { class: "media-icon media-icon--pip-enter" })} ${renderIcon("pip-exit", { class: "media-icon media-icon--pip-exit" })} <media-status-indicator-value class="media-status-indicator__value"></media-status-indicator-value></div></media-status-indicator><media-seek-indicator hidden class="media-seek-indicator"> ${renderIcon("chevron", { class: "media-icon media-icon--seek" })} <media-seek-indicator-value class="media-seek-indicator__value"></media-seek-indicator-value></media-seek-indicator><media-status-indicator hidden actions="togglePaused" class="media-status-indicator media-status-indicator--playback"> ${renderIcon("play", { class: "media-icon media-icon--play" })} ${renderIcon("pause", { class: "media-icon media-icon--pause" })} </media-status-indicator></div></media-container>`;
-}
-var VideoSkinElement = class extends SkinElement {
-	static {
-		this.tagName = "video-skin";
+//#region node_modules/@videojs/html/dist/default/ui/slider/value.js
+var SliderValueElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.type = "current";
+		this.#ctx = new s$1(this, {
+			context: sliderContext,
+			subscribe: true
+		});
 	}
 	static {
-		this.styles = createShadowStyle(skin_default);
+		this.tagName = "media-slider-value";
 	}
 	static {
-		this.template = createTemplate(getTemplateHTML());
+		this.properties = { type: { type: String } };
+	}
+	#ctx;
+	connectedCallback() {
+		super.connectedCallback();
+		this.setAttribute("aria-live", "off");
+	}
+	update(_changed) {
+		super.update(_changed);
+		const ctx = this.#ctx.value;
+		if (!ctx) return;
+		const value = this.type === "pointer" ? ctx.pointerValue : ctx.state.value;
+		this.textContent = ctx.formatValue ? ctx.formatValue(value, this.type) : String(Math.round(value));
+		applyStateDataAttrs(this, ctx.state, ctx.stateAttrMap);
 	}
 };
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/slider-value.js
+safeDefine(SliderValueElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/command-for.js
+function toggleCommandTarget(host, commandfor) {
+	const root = host.getRootNode();
+	const target = ("getElementById" in root ? root.getElementById(commandfor) : null) ?? root.querySelector(`#${CSS.escape(commandfor)}`);
+	if (!target || !("open" in target)) return;
+	const popup = target;
+	popup.open = !popup.open;
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/captions-button/element.js
+function getCaptionTrackCount(state) {
+	return state.textTrackList.filter(isCaptionOrSubtitleTrack).length;
+}
+var CaptionsButtonElement = class extends MediaButtonElement {
+	constructor(..._args) {
+		super(..._args);
+		this.commandfor = void 0;
+		this.menuFor = void 0;
+		this.#defaultCommandfor = void 0;
+		this.core = new CaptionsButtonCore();
+		this.stateAttrMap = CaptionsButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectTextTrack);
+		this.hotkeyAction = "toggleSubtitles";
+	}
+	static {
+		this.tagName = "media-captions-button";
+	}
+	static {
+		this.properties = {
+			label: { type: String },
+			disabled: { type: Boolean },
+			commandfor: { type: String },
+			menuFor: {
+				type: String,
+				attribute: "menu-for"
+			}
+		};
+	}
+	#defaultCommandfor;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.commandfor && this.commandfor !== this.menuFor) this.#defaultCommandfor = this.commandfor;
+	}
+	activate(state, event) {
+		if (this.menuFor && getCaptionTrackCount(state) > 1) {
+			if (event instanceof KeyboardEvent) toggleCommandTarget(this, this.menuFor);
+			return;
+		}
+		this.core.toggle(state);
+	}
+	getIsButtonDisabled() {
+		const media = this.mediaState.value;
+		if (super.getIsButtonDisabled()) return true;
+		if (media && getCaptionTrackCount(media) === 0) return true;
+		return false;
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		if (changed.has("commandfor") && this.commandfor !== this.menuFor) this.#defaultCommandfor = this.commandfor;
+		if (changed.has("commandfor") || changed.has("menuFor")) this.#syncCommandFor();
+	}
+	update(changed) {
+		super.update(changed);
+		const media = this.mediaState.value;
+		if (!media) return;
+		this.#syncCommandFor(media);
+		if (this.menuFor && getCaptionTrackCount(media) > 1) applyElementProps(this, { "aria-disabled": this.getIsButtonDisabled() ? "true" : void 0 });
+	}
+	#syncCommandFor(media) {
+		const state = media ?? this.mediaState.value;
+		const target = state && this.menuFor && getCaptionTrackCount(state) > 1 ? this.menuFor : this.#defaultCommandfor;
+		if (target) this.setAttribute("commandfor", target);
+		else this.removeAttribute("commandfor");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/captions-button.js
+safeDefine(CaptionsButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/radio-group/context.js
+var radioGroupContext = n(Symbol("@videojs/radio-group"));
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/context.js
+var MENU_CONTEXT_KEY = Symbol("@videojs/menu");
+var MENU_GROUP_CONTEXT_KEY = Symbol("@videojs/menu-group");
+var menuContext = n(MENU_CONTEXT_KEY);
+var menuGroupContext = n(MENU_GROUP_CONTEXT_KEY);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/element.js
+var MenuElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.open = MenuCore.defaultProps.open;
+		this.defaultOpen = MenuCore.defaultProps.defaultOpen;
+		this.side = MenuCore.defaultProps.side;
+		this.align = MenuCore.defaultProps.align;
+		this.closeOnEscape = MenuCore.defaultProps.closeOnEscape;
+		this.closeOnOutsideClick = MenuCore.defaultProps.closeOnOutsideClick;
+		this.boundary = "container";
+		this.#core = new MenuCore();
+		this.#provider = new i(this, { context: menuContext });
+		this.#position = new PositionController(this);
+		this.#controlsState = new PlayerController(this, playerContext, selectControls);
+		this.#containerCtx = new s$1(this, {
+			context: containerContext,
+			subscribe: true
+		});
+		this.#popupGroupCtx = new s$1(this, { context: popupGroupContext });
+		this.#menu = null;
+		this.#popup = null;
+		this.#snapshot = null;
+		this.#disconnect = null;
+		this.#triggerAbort = null;
+		this.#currentTrigger = null;
+		this.#triggerWasDisabled = false;
+		this.#triggerWasHidden = false;
+		this.#releaseControlsLock = null;
+		this.#optionStates = new Map();
+		this.#optionState = null;
+		this.#handleFocusOut = (event) => {
+			this.#menu?.contentProps.onFocusOut(event);
+		};
+		this.#setOptionState = (source, optionState) => {
+			const previous = this.#optionStates.get(source);
+			if (optionState && isSameOptionState$1(previous, optionState)) return;
+			if (!optionState && !previous) return;
+			if (optionState) this.#optionStates.set(source, optionState);
+			else this.#optionStates.delete(source);
+			this.#optionState = resolveMenuOptionState(this.#optionStates.values());
+			if ((this.#optionState?.disabled || this.#optionState?.hidden) && this.open) this.close("imperative-action");
+			this.#syncOptionState(this.#currentTrigger);
+		};
+	}
+	static {
+		this.tagName = "media-menu";
+	}
+	static {
+		this.properties = {
+			open: { type: Boolean },
+			defaultOpen: {
+				type: Boolean,
+				attribute: "default-open"
+			},
+			side: { type: String },
+			align: { type: String },
+			closeOnEscape: {
+				type: Boolean,
+				attribute: "close-on-escape"
+			},
+			closeOnOutsideClick: {
+				type: Boolean,
+				attribute: "close-on-outside-click"
+			},
+			boundary: { type: String }
+		};
+	}
+	#core;
+	#provider;
+	#position;
+	#controlsState;
+	#containerCtx;
+	#popupGroupCtx;
+	#menu;
+	#popup;
+	#snapshot;
+	#disconnect;
+	#triggerAbort;
+	#currentTrigger;
+	#triggerWasDisabled;
+	#triggerWasHidden;
+	#releaseControlsLock;
+	#optionStates;
+	#optionState;
+	get menu() {
+		return this.#menu;
+	}
+	get popup() {
+		return this.#popup;
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.setAttribute(POPUP_HOST_ATTR, "");
+		this.#disconnect = new AbortController();
+		this.#popup = createMenuPopup();
+		this.#popup.setElement(this);
+		this.#menu = createMenu({
+			transition: createTransition(),
+			onOpenChange: (nextOpen, details) => {
+				if (this.dispatchEvent(new CustomEvent("open-change", {
+					bubbles: true,
+					cancelable: true,
+					composed: true,
+					detail: {
+						open: nextOpen,
+						...details
+					}
+				}))) this.open = nextOpen;
+			},
+			closeOnEscape: () => this.closeOnEscape,
+			closeOnOutsideClick: () => this.closeOnOutsideClick,
+			group: () => this.#popupGroupCtx.value
+		});
+		this.#menu.setPopupElement(this);
+		applyElementProps(this, { onFocusOut: this.#handleFocusOut }, { signal: this.#disconnect.signal });
+		if (this.#snapshot) this.#snapshot.track(this.#menu.input);
+		else this.#snapshot = new SnapshotController(this, this.#menu.input);
+	}
+	disconnectedCallback() {
+		this.#releaseControlsVisibilityLock();
+		super.disconnectedCallback();
+		this.#position.cleanup();
+		this.#cleanupTrigger();
+		this.#popup?.destroy();
+		this.#popup = null;
+		this.#menu?.destroy();
+		this.#menu = null;
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	close(reason = "imperative-action") {
+		this.#menu?.close(reason);
+	}
+	openMenu(reason = "imperative-action") {
+		this.#menu?.open(reason);
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		if (!this.hasUpdated && this.defaultOpen && !this.open) this.open = true;
+		this.#core.setProps({
+			open: this.open,
+			defaultOpen: this.defaultOpen,
+			side: this.side,
+			align: this.align,
+			closeOnEscape: this.closeOnEscape,
+			closeOnOutsideClick: this.closeOnOutsideClick
+		});
+		if (this.#menu && changed.has("open")) this.#menu.syncOpen(this.open);
+	}
+	update(changed) {
+		super.update(changed);
+		if (!this.#menu || !this.#popup) return;
+		const input = this.#menu.input.current;
+		this.#core.setInput({
+			...input,
+			isSubmenu: false
+		});
+		const state = this.#core.getState();
+		if (state.open) this.#releaseControlsLock ??= this.#controlsState.value?.requestControlsLock() ?? null;
+		else this.#releaseControlsVisibilityLock();
+		const triggerElement = this.#position.findTrigger();
+		this.#syncTrigger(triggerElement);
+		applyElementProps(this, this.#core.getPopupAttrs());
+		applyStateDataAttrs(this, state, MenuPopupDataAttrs);
+		if (state.open) tryShowPopover(this);
+		else tryHidePopover(this);
+		if (this.#currentTrigger) {
+			applyElementProps(this.#currentTrigger, this.#core.getTriggerAttrs(state, this.#menu.contentElement?.id));
+			this.#syncOptionState(this.#currentTrigger);
+		}
+		if (!state.open) this.#position.cleanup();
+		else {
+			this.#popup.sync();
+			const positionOptions = getRootPositionOptions(state.side, state.align);
+			if (positionOptions && this.#currentTrigger) this.#position.sync({
+				anchorName: this.id,
+				position: positionOptions,
+				trigger: this.#currentTrigger,
+				boundary: this.boundary,
+				container: this.#containerCtx.value?.container ?? null,
+				cssVars: MenuPositioningCSSVars,
+				trackResize: false,
+				onSideChange: (side) => this.setAttribute(MenuPopupDataAttrs.side, side)
+			});
+		}
+		this.#provider.setValue({
+			core: this.#core,
+			menu: this.#menu,
+			popup: this.#popup,
+			state,
+			setOptionState: this.#setOptionState
+		});
+	}
+	#releaseControlsVisibilityLock() {
+		this.#releaseControlsLock?.();
+		this.#releaseControlsLock = null;
+	}
+	#handleFocusOut;
+	#syncTrigger(triggerElement) {
+		if (triggerElement === this.#currentTrigger) return;
+		this.#position.cleanup();
+		this.#cleanupTrigger();
+		this.#currentTrigger = triggerElement;
+		this.#triggerWasDisabled = triggerElement ? isTriggerExplicitlyDisabled$1(triggerElement) : false;
+		this.#triggerWasHidden = triggerElement?.hidden === true;
+		this.#menu?.setTriggerElement(triggerElement);
+		if (triggerElement && this.#menu) {
+			this.#triggerAbort = new AbortController();
+			applyElementProps(triggerElement, this.#menu.triggerProps, { signal: this.#triggerAbort.signal });
+			this.#syncOptionState(triggerElement);
+		}
+	}
+	#setOptionState;
+	#syncOptionState(trigger) {
+		if (!trigger) return;
+		applyElementProps(trigger, {
+			disabled: this.#triggerWasDisabled || this.#optionState?.disabled || void 0,
+			"aria-disabled": this.#triggerWasDisabled || this.#optionState?.disabled ? "true" : void 0,
+			"data-availability": this.#optionState?.availability,
+			hidden: this.#triggerWasHidden || this.#optionState?.hidden || void 0
+		});
+		const value = trigger.querySelector("[data-part~=\"value\"], [data-part~=\"hint\"]");
+		if (value && value.textContent !== this.#optionState?.value) value.textContent = this.#optionState?.value ?? "";
+	}
+	#cleanupTrigger() {
+		if (this.#currentTrigger) {
+			applyElementProps(this.#currentTrigger, {
+				"aria-expanded": void 0,
+				"aria-haspopup": void 0,
+				"aria-controls": void 0,
+				disabled: this.#triggerWasDisabled || void 0,
+				"aria-disabled": this.#triggerWasDisabled ? "true" : void 0,
+				"data-availability": void 0,
+				hidden: this.#triggerWasHidden || void 0
+			});
+			const value = this.#currentTrigger.querySelector("[data-part~=\"value\"], [data-part~=\"hint\"]");
+			if (value?.textContent) value.textContent = "";
+		}
+		this.#triggerAbort?.abort();
+		this.#triggerAbort = null;
+		this.#currentTrigger = null;
+		this.#triggerWasDisabled = false;
+		this.#triggerWasHidden = false;
+	}
+};
+function isSameOptionState$1(a, b) {
+	return a?.value === b.value && a.disabled === b.disabled && a.hidden === b.hidden && a.availability === b.availability;
+}
+function isTriggerExplicitlyDisabled$1(trigger) {
+	return trigger.hasAttribute("disabled") || "disabled" in trigger && trigger.disabled === true;
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu.js
+safeDefine(MenuElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/content.js
+var idCounter = 0;
+var MenuContentElement = class MenuContentElement extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.open = false;
+		this.defaultOpen = false;
+		this.#root = new s$1(this, {
+			context: menuContext,
+			subscribe: true
+		});
+		this.#provider = new i(this, { context: menuContext });
+		this.#core = new MenuCore();
+		this.#generatedId = `vjs-menu-content-${idCounter++}`;
+		this.#context = null;
+		this.#menu = null;
+		this.#parentMenu = null;
+		this.#rootMenu = null;
+		this.#ownsMenu = false;
+		this.#disconnect = null;
+		this.#cleanupRegistration = null;
+		this.#cleanupParentRegistration = null;
+		this.#optionStates = new Map();
+		this.#optionSource = Symbol("menu");
+		this.#optionState = null;
+		this.#optionParent = null;
+		this.#stateTrigger = null;
+		this.#triggerWasDisabled = false;
+		this.#triggerWasHidden = false;
+		this.#wasActive = false;
+		this.#normalizing = false;
+		this.#handleKeyDown = (event) => {
+			const isNavigationKey = isMenuNavigationKey(event);
+			const defaultPrevented = event.defaultPrevented;
+			this.#menu?.contentProps.onKeyDown(event);
+			if (this.#parentMenu && (event.key === "ArrowLeft" || event.key === "Escape") && !defaultPrevented) {
+				event.preventDefault();
+				this.#menu?.close("escape");
+			}
+			if (event.key !== "Escape" && isNavigationKey) event.stopPropagation();
+		};
+		this.#handleFocusOut = (event) => {
+			this.#menu?.contentProps.onFocusOut(event);
+		};
+		this.#setOptionState = (source, optionState) => {
+			const previous = this.#optionStates.get(source);
+			if (optionState && isSameOptionState(previous, optionState)) return;
+			if (!optionState && !previous) return;
+			if (optionState) this.#optionStates.set(source, optionState);
+			else this.#optionStates.delete(source);
+			this.#optionState = resolveMenuOptionState(this.#optionStates.values());
+			if ((this.#optionState?.disabled || this.#optionState?.hidden) && this.open && this.#parentMenu) this.close("imperative-action");
+			this.#syncOptionState(this.#findTrigger());
+			this.#optionParent?.setOptionState(this.#optionSource, this.#optionState);
+		};
+	}
+	static {
+		this.tagName = "media-menu-content";
+	}
+	static {
+		this.properties = {
+			open: { type: Boolean },
+			defaultOpen: {
+				type: Boolean,
+				attribute: "default-open"
+			}
+		};
+	}
+	#root;
+	#provider;
+	#core;
+	#generatedId;
+	#context;
+	#menu;
+	#parentMenu;
+	#rootMenu;
+	#ownsMenu;
+	#disconnect;
+	#cleanupRegistration;
+	#cleanupParentRegistration;
+	#optionStates;
+	#optionSource;
+	#optionState;
+	#optionParent;
+	#stateTrigger;
+	#triggerWasDisabled;
+	#triggerWasHidden;
+	#wasActive;
+	#normalizing;
+	get context() {
+		return this.#context;
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.#normalizing) return;
+		this.#disconnect = new AbortController();
+		applyElementProps(this, {
+			onKeyDown: this.#handleKeyDown,
+			onFocusOut: this.#handleFocusOut
+		}, { signal: this.#disconnect.signal });
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		if (this.#normalizing) return;
+		this.#cleanupMenu();
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	openMenu(reason = "imperative-action") {
+		this.#menu?.open(reason);
+	}
+	close(reason = "imperative-action") {
+		this.#menu?.close(reason);
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		if (!this.hasUpdated && this.defaultOpen && !this.open) this.open = true;
+		if (this.#ownsMenu && this.#menu && changed.has("open")) this.#menu.syncOpen(this.open);
+	}
+	update(changed) {
+		super.update(changed);
+		const root = this.#root.value ?? null;
+		if (!root) return;
+		if (!this.id) this.id = this.#generatedId;
+		const trigger = this.#findTrigger();
+		const parentContent = trigger?.closest(MenuContentElement.tagName) ?? null;
+		if (parentContent && !parentContent.context) {
+			this.hidden = true;
+			requestAnimationFrame(() => this.requestUpdate());
+			return;
+		}
+		const parentMenu = parentContent?.context?.menu ?? null;
+		const isSubmenu = parentMenu !== null;
+		if (root.menu !== this.#rootMenu || parentMenu !== this.#parentMenu) {
+			this.#cleanupMenu();
+			this.#rootMenu = root.menu;
+			this.#parentMenu = parentMenu;
+			this.#setupMenu(root, parentMenu);
+		}
+		this.#setOptionParent(parentContent?.context ?? root);
+		const menu = this.#menu;
+		if (!menu) return;
+		const input = menu.input.current;
+		this.#core.setInput({
+			...input,
+			isSubmenu
+		});
+		const state = this.#core.getState();
+		const active = !isSubmenu || state.open || state.status === "ending";
+		applyElementProps(this, {
+			...this.#core.getContentAttrs(),
+			hidden: !active
+		});
+		applyStateDataAttrs(this, state, MenuContentDataAttrs);
+		if (trigger) {
+			menu.setTriggerElement(trigger);
+			applyElementProps(trigger, this.#core.getTriggerAttrs(state, active ? this.id : void 0));
+			this.#syncOptionState(trigger);
+		}
+		if (isSubmenu && active && !this.#wasActive) menu.highlightFirstItem({ preventScroll: true });
+		this.#wasActive = active;
+		this.#context = {
+			core: this.#core,
+			menu,
+			popup: root.popup,
+			state,
+			setOptionState: this.#setOptionState
+		};
+		this.#provider.setValue(this.#context);
+		root.popup.sync();
+		this.#normalize();
+	}
+	#setupMenu(root, parentMenu) {
+		if (parentMenu !== null) {
+			this.#ownsMenu = true;
+			this.#menu = createMenu({
+				transition: createTransition(),
+				onOpenChange: (nextOpen, details) => {
+					if (this.dispatchEvent(new CustomEvent("open-change", {
+						bubbles: true,
+						cancelable: true,
+						composed: true,
+						detail: {
+							open: nextOpen,
+							...details
+						}
+					}))) this.open = nextOpen;
+				},
+				closeOnEscape: () => true,
+				closeOnOutsideClick: () => false
+			});
+			this.#menu.setPopupElement(this);
+			this.#cleanupParentRegistration = parentMenu.registerSubmenu(this.#menu);
+			const signal = this.#disconnect?.signal;
+			if (signal) this.#menu.input.subscribe(() => this.requestUpdate(), { signal });
+			this.#menu.syncOpen(this.open);
+		} else {
+			this.#ownsMenu = false;
+			this.#menu = root.menu;
+		}
+		this.#cleanupRegistration = root.popup.registerContent({
+			menu: this.#menu,
+			parent: parentMenu,
+			element: this
+		});
+	}
+	#cleanupMenu() {
+		this.#cleanupRegistration?.();
+		this.#cleanupRegistration = null;
+		this.#cleanupParentRegistration?.();
+		this.#cleanupParentRegistration = null;
+		this.#setOptionParent(null);
+		this.#clearOptionState();
+		this.#optionStates.clear();
+		this.#optionState = null;
+		if (this.#ownsMenu) this.#menu?.destroy();
+		this.#menu = null;
+		this.#context = null;
+		this.#rootMenu = null;
+		this.#parentMenu = null;
+		this.#ownsMenu = false;
+		this.#wasActive = false;
+	}
+	#findTrigger() {
+		if (!this.id) return null;
+		return [...this.getRootNode().querySelectorAll("[commandfor], media-menu-item")].find((element) => element.getAttribute("commandfor") === this.id || element.commandfor === this.id) ?? null;
+	}
+	#normalize() {
+		const popup = this.closest("media-menu");
+		if (!popup || this.parentElement === popup) return;
+		this.#normalizing = true;
+		popup.append(this);
+		this.#normalizing = false;
+	}
+	#handleKeyDown;
+	#handleFocusOut;
+	#setOptionState;
+	#setOptionParent(parent) {
+		if (parent?.menu === this.#optionParent?.menu) {
+			this.#optionParent = parent;
+			return;
+		}
+		this.#optionParent?.setOptionState(this.#optionSource, null);
+		this.#optionParent = parent;
+		this.#optionParent?.setOptionState(this.#optionSource, this.#optionState);
+	}
+	#syncOptionState(trigger) {
+		if (trigger !== this.#stateTrigger) {
+			this.#clearOptionState();
+			this.#stateTrigger = trigger;
+			this.#triggerWasDisabled = trigger ? isTriggerExplicitlyDisabled(trigger) : false;
+			this.#triggerWasHidden = trigger?.hidden === true;
+		}
+		if (!trigger) return;
+		const disabled = this.#optionState?.disabled || this.#triggerWasDisabled;
+		applyElementProps(trigger, {
+			disabled: disabled || void 0,
+			"aria-disabled": disabled ? "true" : void 0,
+			"data-availability": this.#optionState?.availability,
+			hidden: this.#triggerWasHidden || this.#optionState?.hidden || void 0
+		});
+		const value = trigger.querySelector("[data-part~=\"value\"], [data-part~=\"hint\"]");
+		if (value && value.textContent !== this.#optionState?.value) value.textContent = this.#optionState?.value ?? "";
+	}
+	#clearOptionState() {
+		const trigger = this.#stateTrigger;
+		if (!trigger) return;
+		applyElementProps(trigger, {
+			disabled: this.#triggerWasDisabled || void 0,
+			"aria-disabled": this.#triggerWasDisabled ? "true" : void 0,
+			"data-availability": void 0,
+			hidden: this.#triggerWasHidden || void 0
+		});
+		const value = trigger.querySelector("[data-part~=\"value\"], [data-part~=\"hint\"]");
+		if (value?.textContent) value.textContent = "";
+		this.#stateTrigger = null;
+		this.#triggerWasDisabled = false;
+		this.#triggerWasHidden = false;
+	}
+};
+function isSameOptionState(a, b) {
+	return a?.value === b.value && a.disabled === b.disabled && a.hidden === b.hidden && a.availability === b.availability;
+}
+function isTriggerExplicitlyDisabled(trigger) {
+	return trigger.hasAttribute("disabled") || "disabled" in trigger && trigger.disabled === true;
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu-content.js
+safeDefine(MenuContentElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/item.js
+var MenuItemElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.commandfor = void 0;
+		this.#ctx = new s$1(this, {
+			context: menuContext,
+			subscribe: true
+		});
+		this.#disconnect = null;
+		this.#registeredMenu = null;
+		this.#cleanupRegistration = null;
+	}
+	static {
+		this.tagName = "media-menu-item";
+	}
+	static {
+		this.properties = {
+			disabled: { type: Boolean },
+			commandfor: { type: String }
+		};
+	}
+	#ctx;
+	#disconnect;
+	#registeredMenu;
+	#cleanupRegistration;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#disconnect = new AbortController();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#cleanupRegistration?.();
+		this.#cleanupRegistration = null;
+		this.#registeredMenu = null;
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	update(_changed) {
+		super.update(_changed);
+		const ctx = this.#ctx.value;
+		if (!ctx || !this.#disconnect) return;
+		if (this.#registeredMenu !== ctx.menu) {
+			this.#cleanupRegistration?.();
+			this.#registeredMenu = ctx.menu;
+			this.#cleanupRegistration = ctx.menu.registerItem(this);
+			applyElementProps(this, {
+				onClick: (event) => {
+					const currentCtx = this.#ctx.value;
+					if (!currentCtx || this.#isDisabled()) return;
+					const target = this.commandfor;
+					if (target) this.#openSubmenu(target);
+					else {
+						const select = new CustomEvent("select", {
+							bubbles: true,
+							cancelable: true
+						});
+						if (!this.dispatchEvent(select)) {
+							event.preventDefault();
+							return;
+						}
+						completeMenuItemSelection(currentCtx.menu);
+					}
+					event.preventDefault();
+				},
+				onKeyDown: (event) => {
+					if (!this.#ctx.value || this.#isDisabled() || event.key !== "ArrowRight") return;
+					const target = this.commandfor;
+					if (!target) return;
+					this.#openSubmenu(target);
+					event.preventDefault();
+				},
+				onPointerenter: () => {
+					const currentCtx = this.#ctx.value;
+					if (!this.#isDisabled()) currentCtx?.menu.highlight(this, {
+						focus: false,
+						pointer: true
+					});
+				}
+			}, { signal: this.#disconnect.signal });
+		}
+		const hasSubmenu = Boolean(this.commandfor);
+		applyElementProps(this, {
+			role: "menuitem",
+			"aria-disabled": this.#isDisabled() ? "true" : void 0,
+			...hasSubmenu && {
+				"aria-haspopup": "menu",
+				"aria-expanded": "false",
+				"data-has-submenu": ""
+			}
+		});
+	}
+	#openSubmenu(id) {
+		this.getRootNode().querySelector(`#${CSS.escape(id)}`)?.openMenu?.("click");
+	}
+	#isDisabled() {
+		return this.disabled || this.getAttribute("aria-disabled") === "true";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu-item.js
+safeDefine(MenuItemElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/separator.js
+var MenuSeparatorElement = class extends UIElement {
+	static {
+		this.tagName = "media-menu-separator";
+	}
+	update(_changed) {
+		super.update(_changed);
+		applyElementProps(this, { role: "separator" });
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu-separator.js
+safeDefine(MenuSeparatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/radio-group/element.js
+var RadioGroupElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.value = "";
+		this.#provider = new i(this, { context: radioGroupContext });
+	}
+	static {
+		this.properties = { value: { type: String } };
+	}
+	#provider;
+	update(changed) {
+		super.update(changed);
+		this.#provider.setValue({
+			value: this.value,
+			onValueChange: (next) => {
+				this.value = next;
+				this.dispatchEvent(new CustomEvent("value-change", {
+					detail: { value: next },
+					bubbles: true
+				}));
+			}
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/group-controller.js
+var MenuGroupController = class {
+	#host;
+	#provider;
+	#contextValue = { registerLabel: (id) => this.#registerLabel(id) };
+	#labelId;
+	#appliedLabelId;
+	constructor(host) {
+		this.#host = host;
+		this.#provider = new i(host, {
+			context: menuGroupContext,
+			initialValue: this.#contextValue
+		});
+	}
+	applyProps() {
+		const currentLabelledBy = this.#host.getAttribute("aria-labelledby") ?? void 0;
+		const hasExplicitLabelledBy = currentLabelledBy !== void 0 && currentLabelledBy !== this.#appliedLabelId;
+		if (this.#host.hasAttribute("aria-label") || hasExplicitLabelledBy) {
+			if (this.#appliedLabelId && currentLabelledBy === this.#appliedLabelId) this.#host.removeAttribute("aria-labelledby");
+			this.#appliedLabelId = void 0;
+			applyElementProps(this.#host, { role: "group" });
+			return;
+		}
+		this.#appliedLabelId = this.#labelId;
+		applyElementProps(this.#host, {
+			role: "group",
+			"aria-labelledby": this.#labelId
+		});
+	}
+	#registerLabel(id) {
+		this.#labelId = id;
+		this.#provider.setValue(this.#contextValue);
+		this.#host.requestUpdate();
+		return () => {
+			if (this.#labelId !== id) return;
+			this.#labelId = void 0;
+			this.#host.requestUpdate();
+		};
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/radio-item.js
+var MenuRadioItemElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.value = "";
+		this.disabled = false;
+		this.#menuCtx = new s$1(this, {
+			context: menuContext,
+			subscribe: true
+		});
+		this.#groupCtx = new s$1(this, {
+			context: radioGroupContext,
+			subscribe: true
+		});
+		this.#disconnect = null;
+		this.#registered = false;
+		this.#cleanupRegistration = null;
+	}
+	static {
+		this.tagName = "media-menu-radio-item";
+	}
+	static {
+		this.properties = {
+			value: { type: String },
+			disabled: { type: Boolean }
+		};
+	}
+	#menuCtx;
+	#groupCtx;
+	#disconnect;
+	#registered;
+	#cleanupRegistration;
+	connectedCallback() {
+		super.connectedCallback();
+		this.#disconnect = new AbortController();
+		this.#registered = false;
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#cleanupRegistration?.();
+		this.#cleanupRegistration = null;
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+		this.#registered = false;
+	}
+	update(_changed) {
+		super.update(_changed);
+		const menuCtx = this.#menuCtx.value;
+		const groupCtx = this.#groupCtx.value;
+		if (!menuCtx || !groupCtx || !this.#disconnect) return;
+		if (!this.#registered) {
+			this.#registered = true;
+			this.#cleanupRegistration = menuCtx.menu.registerItem(this);
+			applyElementProps(this, {
+				onClick: () => {
+					const currentMenuCtx = this.#menuCtx.value;
+					const currentGroupCtx = this.#groupCtx.value;
+					if (!currentMenuCtx || !currentGroupCtx || this.disabled) return;
+					currentGroupCtx.onValueChange(this.value);
+					completeMenuItemSelection(currentMenuCtx.menu);
+				},
+				onPointerenter: () => {
+					const currentMenuCtx = this.#menuCtx.value;
+					if (!this.disabled) currentMenuCtx?.menu.highlight(this, {
+						focus: false,
+						pointer: true
+					});
+				}
+			}, { signal: this.#disconnect.signal });
+		}
+		const checked = groupCtx.value === this.value;
+		applyElementProps(this, {
+			role: "menuitemradio",
+			"aria-checked": String(checked),
+			"aria-disabled": this.disabled ? "true" : void 0
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/radio-group.js
+var MenuRadioGroupElement = class extends RadioGroupElement {
+	static {
+		this.tagName = "media-menu-radio-group";
+	}
+	#group = new MenuGroupController(this);
+	#menu = new s$1(this, {
+		context: menuContext,
+		subscribe: true
+	});
+	#optionSource = Symbol("menu-option");
+	#ariaLabel = null;
+	#optionMenu = null;
+	#setOptionState = null;
+	disconnectedCallback() {
+		this.#clearMenuOptionState();
+		super.disconnectedCallback();
+	}
+	update(changed) {
+		super.update(changed);
+		this.#group.applyProps();
+	}
+	setItemLabel(item, label) {
+		const labelPart = item.querySelector("[data-part~=\"label\"]");
+		if (labelPart) labelPart.textContent = label;
+		else item.textContent = label;
+	}
+	applyDefaultAriaLabel(label) {
+		if (this.hasAttribute("aria-labelledby")) return;
+		const current = this.getAttribute("aria-label");
+		if (current !== null && current !== this.#ariaLabel) return;
+		this.#ariaLabel = label;
+		this.setAttribute("aria-label", label);
+	}
+	publishMenuOptionState(disabled, hidden, availability) {
+		const context = this.#menu.value ?? null;
+		if (context?.menu !== this.#optionMenu) {
+			this.#clearMenuOptionState();
+			this.#optionMenu = context?.menu ?? null;
+			this.#setOptionState = context?.setOptionState ?? null;
+		}
+		if (!this.#setOptionState) return;
+		const selectedItem = findElementChild(this, (item) => item instanceof MenuRadioItemElement && item.value === this.value);
+		const value = selectedItem?.querySelector("[data-part~=\"label\"]")?.textContent ?? selectedItem?.textContent?.trim() ?? "";
+		this.#setOptionState(this.#optionSource, {
+			value,
+			disabled,
+			hidden,
+			availability
+		});
+	}
+	#clearMenuOptionState() {
+		this.#setOptionState?.(this.#optionSource, null);
+		this.#optionMenu = null;
+		this.#setOptionState = null;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/i18n/cache-key.js
+function cacheKey(text, params) {
+	return JSON.stringify([text, params]);
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/menu/item-indicator.js
+var MenuItemIndicatorElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.checked = false;
+		this.forceMount = false;
+	}
+	static {
+		this.tagName = "media-menu-item-indicator";
+	}
+	static {
+		this.properties = {
+			checked: { type: Boolean },
+			forceMount: {
+				type: Boolean,
+				attribute: "force-mount"
+			}
+		};
+	}
+	update(_changed) {
+		super.update(_changed);
+		const hidden = !this.checked && !this.forceMount;
+		applyElementProps(this, {
+			"aria-hidden": "true",
+			hidden
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/radio-options/controller.js
+var RadioOptionsController = class {
+	#host;
+	#config;
+	#contentKey = "";
+	#translator = null;
+	#disconnect = null;
+	constructor(host, config) {
+		this.#host = host;
+		this.#config = config;
+		host.addController(this);
+	}
+	hostConnected() {
+		this.#disconnect = new AbortController();
+		this.#host.addEventListener("value-change", this.#handleValueChange, { signal: this.#disconnect.signal });
+	}
+	hostDisconnected() {
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	hostDestroyed() {
+		this.hostDisconnected();
+	}
+	sync(state, translator, locale) {
+		this.#host.value = state.value;
+		applyElementProps(this.#host, {
+			"aria-disabled": state.disabled ? "true" : void 0,
+			hidden: state.hidden ? "" : void 0
+		});
+		const template = getTemplateElement(this.#host);
+		const templateRoot = template ? getTemplateRoot(template) : null;
+		const itemRoot = templateRoot?.localName === MenuRadioItemElement.tagName ? templateRoot : null;
+		const contentKey = `${state.options.map((option) => `${option.value}:${cacheKey(option.label, option.labelParams)}:${this.#config.getOptionCacheKey?.(option) ?? ""}`).join("|")}::${locale}::${template?.innerHTML ?? ""}`;
+		if (contentKey !== this.#contentKey || translator !== this.#translator) {
+			this.#contentKey = contentKey;
+			this.#translator = translator;
+			for (const child of [...this.#host.children]) {
+				if (child === template) continue;
+				child.remove();
+			}
+			const items = state.options.map((option) => {
+				const item = itemRoot ? cloneTemplateRoot(itemRoot, this.#host.ownerDocument) : this.#host.ownerDocument.createElement(MenuRadioItemElement.tagName);
+				item.value = option.value;
+				this.#config.setItemAttributes?.(item, option);
+				const label = translateText(option.label, translator, option.labelParams);
+				if (this.#config.renderItem) this.#config.renderItem(item, label, option);
+				else this.#setItemLabel(item, label);
+				return item;
+			});
+			this.#host.append(...items);
+		}
+		const optionsByValue = new Map(state.options.map((option) => [option.value, option]));
+		for (const item of this.#host.querySelectorAll(MenuRadioItemElement.tagName)) {
+			const checked = item.value === state.value;
+			const option = optionsByValue.get(item.value);
+			item.disabled = state.disabled || option?.disabled === true;
+			for (const indicator of item.querySelectorAll(MenuItemIndicatorElement.tagName)) indicator.checked = checked;
+		}
+	}
+	#handleValueChange = (event) => {
+		if (event.target !== this.#host) return;
+		const { value } = event.detail;
+		this.#config.onValueChange(value);
+	};
+	#setItemLabel(item, label) {
+		const labelPart = item.querySelector("[data-part~=\"label\"]");
+		if (labelPart) labelPart.textContent = label;
+		else item.textContent = label;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/quality-radio-group/element.js
+var QualityRadioGroupElement = class extends MenuRadioGroupElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.label = "";
+		this.formatRendition = QualityRadioGroupCore.defaultProps.formatRendition;
+		this.#core = new QualityRadioGroupCore();
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#mediaState = new PlayerController(this, playerContext, selectQuality);
+		this.#options = new RadioOptionsController(this, {
+			renderItem: (item, label, option) => this.#setContent(item, label, option.tier, option.badge),
+			setItemAttributes: (item, option) => item.setAttribute("data-rendition", option.value),
+			getOptionCacheKey: (option) => `${option.tier ?? ""}:${option.badge ?? ""}`,
+			onValueChange: (value) => {
+				const media = this.#mediaState.value;
+				if (media) this.#core.selectValue(media, value);
+			}
+		});
+	}
+	static {
+		this.tagName = "media-quality-radio-group";
+	}
+	static {
+		this.properties = {
+			...MenuRadioGroupElement.properties,
+			disabled: { type: Boolean },
+			label: { type: String }
+		};
+	}
+	#core;
+	#i18n;
+	#mediaState;
+	#options;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+	}
+	update(changed) {
+		const media = this.#mediaState.value;
+		let state = null;
+		if (media) {
+			this.#core.setProps({
+				formatRendition: this.formatRendition,
+				disabled: this.disabled,
+				label: this.label
+			});
+			this.#core.setMedia(media);
+			state = this.#core.getState();
+			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
+			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
+			this.publishMenuOptionState(state.disabled, state.hidden, state.availability);
+		} else this.publishMenuOptionState(true, true, "unsupported");
+		super.update(changed);
+		if (state) applyStateDataAttrs(this, state, QualityRadioGroupDataAttrs);
+	}
+	#setContent(item, label, tier, badge) {
+		const labelPart = item.querySelector("[data-part~=\"label\"]");
+		const tierPart = item.querySelector("[data-part~=\"tier\"]");
+		const badgePart = item.querySelector("[data-part~=\"badge\"]");
+		if (labelPart) labelPart.textContent = label;
+		if (tierPart) {
+			tierPart.textContent = tier ?? "";
+			tierPart.hidden = !tier;
+		}
+		if (badgePart) {
+			badgePart.textContent = badge ?? "";
+			badgePart.hidden = !badge;
+		}
+		if (!labelPart && !tierPart && !badgePart) item.textContent = [
+			label,
+			tier,
+			badge
+		].filter(Boolean).join(" ");
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/quality-radio-group.js
+safeDefine(QualityRadioGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu-radio-item.js
+safeDefine(MenuRadioItemElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/menu-item-indicator.js
+safeDefine(MenuItemIndicatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/audio-track-radio-group/element.js
+var AudioTrackRadioGroupElement = class extends MenuRadioGroupElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.label = "";
+		this.formatTrack = AudioTrackRadioGroupCore.defaultProps.formatTrack;
+		this.#core = new AudioTrackRadioGroupCore();
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#mediaState = new PlayerController(this, playerContext, selectAudioTrack);
+		this.#options = new RadioOptionsController(this, {
+			setItemAttributes: (item, option) => item.setAttribute("data-track", option.value),
+			onValueChange: (value) => {
+				const media = this.#mediaState.value;
+				if (media) this.#core.selectValue(media, value);
+			}
+		});
+	}
+	static {
+		this.tagName = "media-audio-track-radio-group";
+	}
+	static {
+		this.properties = {
+			...MenuRadioGroupElement.properties,
+			disabled: { type: Boolean },
+			label: { type: String }
+		};
+	}
+	#core;
+	#i18n;
+	#mediaState;
+	#options;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+	}
+	update(changed) {
+		const media = this.#mediaState.value;
+		let state = null;
+		if (media) {
+			this.#core.setProps({
+				formatTrack: this.formatTrack,
+				disabled: this.disabled,
+				label: this.label
+			});
+			this.#core.setMedia(media);
+			state = this.#core.getState();
+			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
+			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
+			this.publishMenuOptionState(state.disabled, state.hidden, state.availability);
+		} else this.publishMenuOptionState(true, true, "unsupported");
+		super.update(changed);
+		if (state) applyStateDataAttrs(this, state, AudioTrackRadioGroupDataAttrs);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/audio-track-radio-group.js
+safeDefine(AudioTrackRadioGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/playback-rate-radio-group/element.js
+var PlaybackRateRadioGroupElement = class extends MenuRadioGroupElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.formatRate = PlaybackRateRadioGroupCore.defaultProps.formatRate;
+		this.#core = new PlaybackRateRadioGroupCore();
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#mediaState = new PlayerController(this, playerContext, selectPlaybackRate);
+		this.#options = new RadioOptionsController(this, {
+			setItemAttributes: (item, option) => item.setAttribute("data-rate", option.value),
+			onValueChange: (value) => {
+				const media = this.#mediaState.value;
+				if (media) this.#core.selectValue(media, value);
+			}
+		});
+	}
+	static {
+		this.tagName = "media-playback-rate-radio-group";
+	}
+	static {
+		this.properties = {
+			...MenuRadioGroupElement.properties,
+			disabled: { type: Boolean }
+		};
+	}
+	#core;
+	#i18n;
+	#mediaState;
+	#options;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+	}
+	update(changed) {
+		const media = this.#mediaState.value;
+		let state = null;
+		if (media) {
+			this.#core.setProps({
+				formatRate: this.formatRate,
+				disabled: this.disabled
+			});
+			this.#core.setMedia(media);
+			state = this.#core.getState();
+			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value, this.#core.getLabelParams(state)));
+			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
+			this.publishMenuOptionState(state.disabled, state.hidden, state.availability);
+		} else this.publishMenuOptionState(true, true, "unsupported");
+		super.update(changed);
+		if (state) applyStateDataAttrs(this, state, PlaybackRateRadioGroupDataAttrs);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/playback-rate-radio-group.js
+safeDefine(PlaybackRateRadioGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/captions-radio-group/element.js
+var CaptionsRadioGroupElement = class extends MenuRadioGroupElement {
+	constructor(..._args) {
+		super(..._args);
+		this.disabled = false;
+		this.label = "";
+		this.formatTrack = CaptionsRadioGroupCore.defaultProps.formatTrack;
+		this.#core = new CaptionsRadioGroupCore();
+		this.#i18n = new I18nController(this, i18nContext);
+		this.#mediaState = new PlayerController(this, playerContext, selectTextTrack);
+		this.#options = new RadioOptionsController(this, {
+			setItemAttributes: (item, option) => item.setAttribute("data-track", option.value),
+			onValueChange: (value) => {
+				const media = this.#mediaState.value;
+				if (media) this.#core.selectValue(media, value);
+			}
+		});
+	}
+	static {
+		this.tagName = "media-captions-radio-group";
+	}
+	static {
+		this.properties = {
+			...MenuRadioGroupElement.properties,
+			disabled: { type: Boolean },
+			label: { type: String }
+		};
+	}
+	#core;
+	#i18n;
+	#mediaState;
+	#options;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+	}
+	update(changed) {
+		const media = this.#mediaState.value;
+		let state = null;
+		if (media) {
+			this.#core.setProps({
+				formatTrack: this.formatTrack,
+				disabled: this.disabled,
+				label: this.label
+			});
+			this.#core.setMedia(media);
+			state = this.#core.getState();
+			this.applyDefaultAriaLabel(translateText(this.#core.getLabel(state), this.#i18n.value));
+			this.#options.sync(state, this.#i18n.value, this.#i18n.locale);
+			this.publishMenuOptionState(state.disabled, state.hidden, state.availability);
+		} else this.publishMenuOptionState(true, true, "unsupported");
+		super.update(changed);
+		if (state) applyStateDataAttrs(this, state, CaptionsRadioGroupDataAttrs);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/captions-radio-group.js
+safeDefine(CaptionsRadioGroupElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/cast-button/element.js
+var CastButtonElement = class extends MediaButtonElement {
+	constructor(..._args) {
+		super(..._args);
+		this.core = new CastButtonCore();
+		this.stateAttrMap = CastButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectRemotePlayback);
+	}
+	static {
+		this.tagName = "media-cast-button";
+	}
+	activate(state) {
+		return this.core.toggle(state);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/cast-button.js
+safeDefine(CastButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/airplay-button/element.js
+var AirPlayButtonElement = class extends MediaButtonElement {
+	constructor(..._args) {
+		super(..._args);
+		this.core = new AirPlayButtonCore();
+		this.stateAttrMap = AirPlayButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectRemotePlayback);
+	}
+	static {
+		this.tagName = "media-airplay-button";
+	}
+	activate(state) {
+		this.core.toggle(state);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/airplay-button.js
+safeDefine(AirPlayButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/pip-button/element.js
+var PiPButtonElement = class extends MediaButtonElement {
+	constructor(..._args) {
+		super(..._args);
+		this.core = new PiPButtonCore();
+		this.stateAttrMap = PiPButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectPiP);
+		this.hotkeyAction = "togglePictureInPicture";
+	}
+	static {
+		this.tagName = "media-pip-button";
+	}
+	activate(state) {
+		return this.core.toggle(state);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/pip-button.js
+safeDefine(PiPButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/fullscreen-button/element.js
+var FullscreenButtonElement = class extends MediaButtonElement {
+	constructor(..._args) {
+		super(..._args);
+		this.core = new FullscreenButtonCore();
+		this.stateAttrMap = FullscreenButtonDataAttrs;
+		this.mediaState = new PlayerController(this, playerContext, selectFullscreen);
+		this.hotkeyAction = "toggleFullscreen";
+		this.#container = new s$1(this, {
+			context: containerContext,
+			subscribe: true
+		});
+	}
+	static {
+		this.tagName = "media-fullscreen-button";
+	}
+	#container;
+	activate(state, _event, source) {
+		if (source === "pointer") this.#container.value?.container?.focus({ preventScroll: true });
+		return this.core.toggle(state);
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/fullscreen-button.js
+safeDefine(FullscreenButtonElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/hotkey/element.js
+var HotkeyElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.keys = "";
+		this.action = "";
+		this.value = void 0;
+		this.disabled = false;
+		this.target = "player";
+		this.#player = new PlayerController(this, playerContext);
+		this.#container = new s$1(this, {
+			context: containerContext,
+			callback: () => this.requestUpdate(),
+			subscribe: true
+		});
+		this.#cleanup = null;
+	}
+	static {
+		this.tagName = "media-hotkey";
+	}
+	static {
+		this.properties = {
+			keys: { type: String },
+			action: { type: String },
+			value: { type: Number },
+			disabled: { type: Boolean },
+			target: { type: String }
+		};
+	}
+	#player;
+	#container;
+	#cleanup;
+	connectedCallback() {
+		super.connectedCallback();
+		this.style.display = "none";
+		this.#register();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#unregister();
+	}
+	update(changed) {
+		super.update(changed);
+		if (this.isConnected) {
+			this.#unregister();
+			this.#register();
+		}
+	}
+	#register() {
+		const store = this.#player.value;
+		const container = this.#container.value?.container;
+		if (!this.keys || !this.action || !store || !container) return;
+		const resolver = resolveHotkeyAction(this.action);
+		if (!resolver) return;
+		const { value, action } = this;
+		this.#cleanup = createHotkey(container, {
+			keys: this.keys,
+			action,
+			value,
+			target: this.target,
+			disabled: this.disabled,
+			repeatable: !isHotkeyToggleAction(action),
+			onActivate: (_event, key) => {
+				resolver({
+					store,
+					key,
+					value
+				});
+			}
+		});
+	}
+	#unregister() {
+		this.#cleanup?.();
+		this.#cleanup = null;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/hotkey.js
+safeDefine(HotkeyElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/gesture/element.js
+var GestureElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.type = "";
+		this.action = "";
+		this.value = void 0;
+		this.pointer = void 0;
+		this.region = void 0;
+		this.disabled = false;
+		this.#player = new PlayerController(this, playerContext);
+		this.#container = new s$1(this, {
+			context: containerContext,
+			callback: () => this.requestUpdate(),
+			subscribe: true
+		});
+		this.#cleanup = null;
+	}
+	static {
+		this.tagName = "media-gesture";
+	}
+	static {
+		this.properties = {
+			type: { type: String },
+			action: { type: String },
+			value: { type: Number },
+			pointer: { type: String },
+			region: { type: String },
+			disabled: { type: Boolean }
+		};
+	}
+	#player;
+	#container;
+	#cleanup;
+	connectedCallback() {
+		super.connectedCallback();
+		this.style.display = "none";
+		this.#register();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#unregister();
+	}
+	update(changed) {
+		super.update(changed);
+		if (this.isConnected) {
+			this.#unregister();
+			this.#register();
+		}
+	}
+	#register() {
+		const store = this.#player.value;
+		const container = this.#container.value?.container;
+		if (!this.type || !this.action || !store || !container) return;
+		const resolver = resolveGestureAction(this.action);
+		if (!resolver) return;
+		const { value, region } = this;
+		const actionValue = getGestureActionValue(this.action, region, value);
+		const onActivate = (event) => {
+			resolver({
+				store,
+				value: actionValue,
+				event
+			});
+		};
+		const options = {
+			pointer: this.pointer,
+			region,
+			disabled: this.disabled,
+			action: this.action,
+			value: actionValue
+		};
+		if (this.type === "doubletap") this.#cleanup = createDoubleTapGesture(container, onActivate, options);
+		else if (this.type === "tap") this.#cleanup = createTapGesture(container, onActivate, options);
+	}
+	#unregister() {
+		this.#cleanup?.();
+		this.#cleanup = null;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/gesture.js
+safeDefine(GestureElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/status-announcer/element.js
+var StatusAnnouncerElement = class extends UIElement {
+	static {
+		this.tagName = "media-status-announcer";
+	}
+	static {
+		this.properties = { closeDelay: {
+			type: Number,
+			attribute: "close-delay"
+		} };
+	}
+	#i18n = new I18nController(this, i18nContext);
+	#core = new StatusAnnouncerCore();
+	#storeUnsubscribe = null;
+	#player = new s$1(this, {
+		context: playerContext,
+		callback: (store) => this.#reconnect(store),
+		subscribe: true
+	});
+	#container = new s$1(this, {
+		context: containerContext,
+		subscribe: true
+	});
+	#disconnect = null;
+	#liveText = null;
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.setAttribute("role", "status");
+		this.#ensureLiveText();
+		this.#disconnect = new AbortController();
+		this.#core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
+		this.#reconnect();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#storeUnsubscribe?.();
+		this.#storeUnsubscribe = null;
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	destroyCallback() {
+		this.#storeUnsubscribe?.();
+		this.#core.destroy();
+		super.destroyCallback();
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		this.#core.setProps({
+			closeDelay: this.closeDelay,
+			labels: createStatusAnnouncerLabels(this.#i18n.value, this.#i18n.locale),
+			shouldAnnounce: () => shouldAnnounceStatusChange(this.#container.value?.container)
+		});
+	}
+	update(changed) {
+		super.update(changed);
+		const label = this.#core.state.current.label;
+		const liveText = this.#ensureLiveText();
+		if (label === null) liveText.replaceChildren();
+		else liveText.replaceChildren(document.createTextNode(label));
+	}
+	#reconnect(store = this.#player.value) {
+		this.#storeUnsubscribe?.();
+		this.#storeUnsubscribe = null;
+		if (!store) {
+			this.#core.resetSnapshot();
+			return;
+		}
+		this.#storeUnsubscribe = subscribeToStatusAnnouncer(store, this.#core);
+	}
+	#ensureLiveText() {
+		if (this.#liveText?.isConnected) return this.#liveText;
+		const existing = this.querySelector("[data-status-announcer-content]");
+		this.#liveText = existing ?? document.createElement("span");
+		this.#liveText.setAttribute("data-status-announcer-content", "");
+		if (!existing) this.append(this.#liveText);
+		return this.#liveText;
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/status-announcer.js
+safeDefine(StatusAnnouncerElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/input-indicator/element.js
+var InputIndicatorElement = class extends UIElement {
+	constructor(..._args) {
+		super(..._args);
+		this.player = new PlayerController(this, playerContext);
+		this.container = new s$1(this, {
+			context: containerContext,
+			callback: () => this.#reconnect(),
+			subscribe: true
+		});
+		this.#disconnect = null;
+		this.#inputActionUnsubscribe = null;
+		this.#visibilityUnsubscribe = null;
+		this.#visibilityHandle = null;
+		this.#lastGeneration = 0;
+		this.#snapshot = null;
+	}
+	get options() {
+		return {};
+	}
+	#disconnect;
+	#inputActionUnsubscribe;
+	#visibilityUnsubscribe;
+	#visibilityHandle;
+	#lastGeneration;
+	#snapshot;
+	#getVisibilityHandle() {
+		return this.#visibilityHandle ??= { close: () => this.core.close() };
+	}
+	#payloadSnapshot() {
+		return this.#snapshot ?? this.core.state.current;
+	}
+	connectedCallback() {
+		super.connectedCallback();
+		if (this.destroyed) return;
+		this.#snapshot = this.core.state.current;
+		this.#disconnect = new AbortController();
+		this.core.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
+		this.transition.state.subscribe(() => this.requestUpdate(), { signal: this.#disconnect.signal });
+		this.hidden = true;
+		this.#reconnect();
+	}
+	disconnectedCallback() {
+		super.disconnectedCallback();
+		this.#inputActionUnsubscribe?.();
+		this.#visibilityUnsubscribe?.();
+		this.#inputActionUnsubscribe = null;
+		this.#visibilityUnsubscribe = null;
+		this.#disconnect?.abort();
+		this.#disconnect = null;
+	}
+	destroyCallback() {
+		this.#inputActionUnsubscribe?.();
+		this.#visibilityUnsubscribe?.();
+		this.core.destroy();
+		this.transition.destroy();
+		this.liveIndicator.remove();
+		super.destroyCallback();
+	}
+	willUpdate(changed) {
+		super.willUpdate(changed);
+		this.syncCoreProps();
+	}
+	update(changed) {
+		super.update(changed);
+		this.#syncTransition();
+		const currentState = this.core.state.current;
+		const transitionState = this.transition.state.current;
+		if (!isIndicatorPresent(currentState, transitionState)) {
+			this.liveIndicator.remove();
+			return;
+		}
+		const state = getRenderedIndicatorState(currentState, this.#payloadSnapshot(), transitionState);
+		this.liveIndicator.render(state);
+	}
+	#syncTransition() {
+		const currentState = this.core.state.current;
+		if (currentState.open) {
+			this.#snapshot = currentState;
+			if (this.#lastGeneration !== currentState.generation) {
+				this.#lastGeneration = currentState.generation;
+				const transitionState = this.transition.state.current;
+				if (!transitionState.active || this.options.replayOnUpdate !== false) this.transition.open(this.liveIndicator.element);
+				else if (transitionState.status === "ending") this.transition.cancel();
+			}
+			return;
+		}
+		const { active, status } = this.transition.state.current;
+		if (active && status !== "ending") this.transition.close(this.liveIndicator.element);
+	}
+	#reconnect() {
+		if (!this.container) return;
+		this.#inputActionUnsubscribe?.();
+		this.#visibilityUnsubscribe?.();
+		this.#inputActionUnsubscribe = null;
+		this.#visibilityUnsubscribe = null;
+		const container = this.container.value?.container;
+		if (!container) return;
+		const visibility = getIndicatorVisibilityCoordinator(container);
+		const visibilityHandle = this.#getVisibilityHandle();
+		this.#visibilityUnsubscribe = visibility.register(visibilityHandle);
+		this.#inputActionUnsubscribe = subscribeToInputActions(container, (event) => {
+			if (this.core.processEvent(event, getMediaSnapshot(this.player.value))) visibility.show(visibilityHandle);
+		});
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/input-indicator/live-indicator.js
+var LiveIndicator = class {
+	#host;
+	#dataAttrs;
+	#render;
+	constructor(options) {
+		this.#host = options.host;
+		this.#dataAttrs = options.dataAttrs;
+		this.#render = options.render;
+	}
+	get element() {
+		return this.#host;
+	}
+	render(state) {
+		this.#host.hidden = false;
+		applyStateDataAttrs(this.#host, state, this.#dataAttrs);
+		this.#render(this.#host, state);
+		return this.#host;
+	}
+	remove() {
+		this.#host.hidden = true;
+		for (const key in this.#dataAttrs) {
+			const name = this.#dataAttrs[key];
+			if (name) this.#host.removeAttribute(name);
+		}
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/element.js
+var VolumeIndicatorElement = class extends InputIndicatorElement {
+	static {
+		this.tagName = "media-volume-indicator";
+	}
+	static {
+		this.properties = { closeDelay: {
+			type: Number,
+			attribute: "close-delay"
+		} };
+	}
+	#i18n = new I18nController(this, i18nContext);
+	#core = new VolumeIndicatorCore();
+	#transition = createTransition();
+	#liveIndicator = new LiveIndicator({
+		host: this,
+		dataAttrs: VolumeIndicatorDataAttrs,
+		render: renderVolumeIndicator
+	});
+	#options = { replayOnUpdate: false };
+	get core() {
+		return this.#core;
+	}
+	get transition() {
+		return this.#transition;
+	}
+	get liveIndicator() {
+		return this.#liveIndicator;
+	}
+	get options() {
+		return this.#options;
+	}
+	syncCoreProps() {
+		this.#core.setProps({
+			closeDelay: this.closeDelay,
+			labels: createInputIndicatorLabels(this.#i18n.value)
+		});
+	}
+};
+function renderVolumeIndicator(element, state) {
+	const fill = element.querySelector("media-volume-indicator-fill");
+	const value = element.querySelector("media-volume-indicator-value");
+	if (state.fill) fill?.style.setProperty(VolumeIndicatorCSSVars.fill, state.fill);
+	else fill?.style.removeProperty(VolumeIndicatorCSSVars.fill);
+	if (value) value.textContent = getVolumeIndicatorDisplayValue(state);
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/volume-indicator.js
+safeDefine(VolumeIndicatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/fill.js
+var VolumeIndicatorFillElement = class extends UIElement {
+	static {
+		this.tagName = "media-volume-indicator-fill";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/volume-indicator-fill.js
+safeDefine(VolumeIndicatorFillElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/volume-indicator/value.js
+var VolumeIndicatorValueElement = class extends UIElement {
+	static {
+		this.tagName = "media-volume-indicator-value";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/volume-indicator-value.js
+safeDefine(VolumeIndicatorValueElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/status-indicator/element.js
+var StatusIndicatorElement = class extends InputIndicatorElement {
+	static {
+		this.tagName = "media-status-indicator";
+	}
+	static {
+		this.properties = {
+			actions: { type: String },
+			closeDelay: {
+				type: Number,
+				attribute: "close-delay"
+			}
+		};
+	}
+	#i18n = new I18nController(this, i18nContext);
+	#core = new StatusIndicatorCore();
+	#transition = createTransition();
+	#liveIndicator = new LiveIndicator({
+		host: this,
+		dataAttrs: StatusIndicatorDataAttrs,
+		render: renderStatusIndicator
+	});
+	#options = { replayOnUpdate: false };
+	get core() {
+		return this.#core;
+	}
+	get transition() {
+		return this.#transition;
+	}
+	get liveIndicator() {
+		return this.#liveIndicator;
+	}
+	get options() {
+		return this.#options;
+	}
+	syncCoreProps() {
+		this.#core.setProps({
+			actions: parseActions(this.actions),
+			closeDelay: this.closeDelay,
+			labels: createInputIndicatorLabels(this.#i18n.value)
+		});
+	}
+};
+function parseActions(actions) {
+	return actions?.split(/[\s,]+/).filter(Boolean);
+}
+function renderStatusIndicator(element, state) {
+	const value = element.querySelector("media-status-indicator-value");
+	if (!value) return;
+	value.textContent = getStatusIndicatorDisplayValue(state);
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/status-indicator.js
+safeDefine(StatusIndicatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/status-indicator/value.js
+var StatusIndicatorValueElement = class extends UIElement {
+	static {
+		this.tagName = "media-status-indicator-value";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/status-indicator-value.js
+safeDefine(StatusIndicatorValueElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/seek-indicator/element.js
+var SeekIndicatorElement = class extends InputIndicatorElement {
+	static {
+		this.tagName = "media-seek-indicator";
+	}
+	static {
+		this.properties = { closeDelay: {
+			type: Number,
+			attribute: "close-delay"
+		} };
+	}
+	#core = new SeekIndicatorCore();
+	#transition = createTransition();
+	#liveIndicator = new LiveIndicator({
+		host: this,
+		dataAttrs: SeekIndicatorDataAttrs,
+		render: renderSeekIndicator
+	});
+	get core() {
+		return this.#core;
+	}
+	get transition() {
+		return this.#transition;
+	}
+	get liveIndicator() {
+		return this.#liveIndicator;
+	}
+	syncCoreProps() {
+		this.#core.setProps({ closeDelay: this.closeDelay });
+	}
+};
+function renderSeekIndicator(element, state) {
+	const value = element.querySelector("media-seek-indicator-value");
+	if (!value) return;
+	value.textContent = getSeekIndicatorDisplayValue(state);
+}
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/seek-indicator.js
+safeDefine(SeekIndicatorElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/ui/seek-indicator/value.js
+var SeekIndicatorValueElement = class extends UIElement {
+	static {
+		this.tagName = "media-seek-indicator-value";
+	}
+};
+//#endregion
+//#region node_modules/@videojs/html/dist/default/define/ui/seek-indicator-value.js
+safeDefine(SeekIndicatorValueElement);
+//#endregion
+//#region node_modules/@videojs/html/dist/default/internal/skins/default-video/register.js
+registerIcons("default", {
+	"airplay-enter": airPlayEnterIcon,
+	"airplay-exit": airPlayExitIcon,
+	"captions-off": captionsOffIcon,
+	"captions-on": captionsOnIcon,
+	"cast-enter": castEnterIcon,
+	"cast-exit": castExitIcon,
+	check: checkIcon,
+	chevron: chevronIcon,
+	"fullscreen-enter": fullscreenEnterIcon,
+	"fullscreen-exit": fullscreenExitIcon,
+	gear: gearIcon,
+	pause: pauseIcon,
+	"pip-enter": pipEnterIcon,
+	"pip-exit": pipExitIcon,
+	play: playIcon,
+	restart: restartIcon,
+	speech: speechIcon,
+	speed: speedIcon,
+	spinner: spinnerIcon,
+	switches: switchesIcon,
+	"volume-high": volumeHighIcon,
+	"volume-low": volumeLowIcon,
+	"volume-off": volumeOffIcon
+});
 //#endregion
 //#region node_modules/@videojs/html/dist/default/define/video/skin.js
 safeDefine(VideoSkinElement);

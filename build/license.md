@@ -33,7 +33,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## @videojs/html - 10.0.0-beta.32 (Apache-2.0)
+## @videojs/html - 10.0.0-rc.2 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -56,7 +56,7 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## @videojs/media - 10.0.0-beta.32 (Apache-2.0)
+## @videojs/media - 10.0.0-rc.2 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -79,7 +79,7 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## @videojs/utils - 10.0.0-beta.32 (Apache-2.0)
+## @videojs/shaka-video - 10.0.0-rc.2 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -102,7 +102,30 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## shaka-player - 5.2.7 (Apache-2.0)
+## @videojs/utils - 10.0.0-rc.2 (Apache-2.0)
+
+Copyright 2025-present Video.js contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+     http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+------------------------------------------------------------------
+
+Trademark Notice:
+“Video.js” is a registered trademark of Brightcove Inc.
+The project is maintained independently by the open-source community,
+governed by the Video.js Technical Steering Committee.
+
+## shaka-player - 5.2.4 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004

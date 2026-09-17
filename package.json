@@ -4,12 +4,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "LIB_NAME=html vite build && LIB_NAME=player vite build && LIB_NAME=hlsjs vite build && LIB_NAME=shaka vite build"
+    "build": "npm update && LIB_NAME=html vite build && LIB_NAME=player vite build && LIB_NAME=hlsjs vite build && LIB_NAME=shaka vite build"
   },
   "private": true,
   "devDependencies": {
     "@types/node": "^26.2.0",
+    "@videojs/hlsjs-video": "^10.0.0-rc.2",
     "@videojs/html": "^10.0.0-beta.32",
+    "@videojs/shaka-video": "^10.0.0-rc.2",
     "vite": "^8.2.2"
   }
 }
