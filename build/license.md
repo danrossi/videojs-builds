@@ -33,7 +33,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## @videojs/html - 10.0.0-rc.2 (Apache-2.0)
+## @videojs/html - 10.2.0 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -56,7 +56,7 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## @videojs/media - 10.0.0-rc.2 (Apache-2.0)
+## @videojs/media - 10.2.0 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -79,7 +79,7 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## @videojs/shaka-video - 10.0.0-rc.2 (Apache-2.0)
+## @videojs/shaka-video - 10.2.0 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 
@@ -102,7 +102,7 @@ Trademark Notice:
 The project is maintained independently by the open-source community,
 governed by the Video.js Technical Steering Committee.
 
-## @videojs/utils - 10.0.0-rc.2 (Apache-2.0)
+## @videojs/utils - 10.2.0 (Apache-2.0)
 
 Copyright 2025-present Video.js contributors
 

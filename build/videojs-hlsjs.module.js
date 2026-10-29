@@ -1,17 +1,16 @@
-/*! @videojs/html - v10.0.0-rc.2 - Thu Sep 17 2026
- * HTML library for building media players
+/*! @videojs/html - v10.2.0 - Thu Oct 29 2026
+ * Video.js 10 for HTML, Vue, and Svelte: player custom elements and skins for video and audio
  * hlsjs
  * Copyright (c) 2026 Video.JS
  * Released under Apache-2.0 license
  */
-//#region node_modules/@videojs/html/dist/default/registration/safe-define.js
+// node_modules/@videojs/html/dist/default/registration/safe-define.js
 function safeDefine(element, tagName = element.tagName) {
 	const registry = globalThis.customElements;
 	if (!registry || registry.get(tagName)) return;
 	registry.define(tagName, element);
 }
-//#endregion
-//#region node_modules/@lit/context/lib/context-request-event.js
+// node_modules/@lit/context/lib/context-request-event.js
 var s = class extends Event {
 	constructor(s, t, e, o) {
 		super("context-request", {
@@ -20,14 +19,12 @@ var s = class extends Event {
 		}), this.context = s, this.contextTarget = t, this.callback = e, this.subscribe = o ?? !1;
 	}
 };
-//#endregion
-//#region node_modules/@lit/context/lib/create-context.js
+// node_modules/@lit/context/lib/create-context.js
 function n(n) {
 	return n;
 }
 var mediaContext = n(Symbol.for("@videojs/media"));
-//#endregion
-//#region node_modules/@videojs/html/dist/default/store/media-attach-mixin.js
+// node_modules/@videojs/html/dist/default/store/media-attach-mixin.js
 function createMediaAttachMixin(context) {
 	return (BaseClass) => {
 		class MediaAttachElement extends BaseClass {
@@ -58,38 +55,14 @@ function createMediaAttachMixin(context) {
 	};
 }
 var MediaAttachMixin = createMediaAttachMixin(mediaContext);
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/drm.js
+// node_modules/@videojs/media/dist/default/core/drm.js
 var KeySystems$1 = {
 	FAIRPLAY: "com.apple.fps",
 	WIDEVINE: "com.widevine.alpha",
 	PLAYREADY: "com.microsoft.playready",
 	CLEARKEY: "org.w3.clearkey"
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/dom/utils/media-extensions.js
-var componentRegistry = new WeakMap();
-function getMediaExtensions(adapter) {
-	let map = componentRegistry.get(adapter);
-	if (!map) componentRegistry.set(adapter, map = new Map());
-	return map;
-}
-function getMediaProp(adapter, prop) {
-	return getMediaOwner(adapter, prop)?.[prop];
-}
-function setMediaProp(adapter, prop, value) {
-	const own = getMediaOwner(adapter, prop);
-	if (own) own[prop] = value;
-}
-function getMediaOwner(adapter, prop) {
-	for (const component of getMediaExtensions(adapter).values()) {
-		const override = component.targetOverride;
-		if (override?.[prop] !== void 0) return override;
-	}
-	return adapter.target;
-}
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/constants.js
+// node_modules/@videojs/media/dist/default/core/constants.js
 var EMPTY_TIME_RANGES = Object.freeze({
 	length: 0,
 	start: () => 0,
@@ -101,15 +74,38 @@ var EMPTY_TEXT_TRACKS = Object.assign(new EventTarget(), {
 	getTrackById: () => null
 });
 var EMPTY_REMOTE = new EventTarget();
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/types.js
+// node_modules/@videojs/utils/dist/predicate/predicate.js
+function isString(value) {
+	return typeof value === "string";
+}
+function isFunction(value) {
+	return typeof value === "function";
+}
+function isUndefined(value) {
+	return typeof value === "undefined";
+}
+function isObject(value) {
+	return value !== null && typeof value === "object";
+}
+function hasMethods(value, methods) {
+	if (!isObject(value)) return false;
+	return methods.every((method) => isFunction(value[method]));
+}
+function isPlainObject(value) {
+	if (!isObject(value)) return false;
+	const proto = Object.getPrototypeOf(value);
+	return proto === null || proto === Object.prototype;
+}
+function isAbortError(value) {
+	return value instanceof Error && value.name === "AbortError";
+}
+// node_modules/@videojs/media/dist/default/core/types.js
 var MediaStreamTypes = {
 	ON_DEMAND: "on-demand",
 	LIVE: "live",
 	UNKNOWN: "unknown"
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/dom/html-media-adapter/html-media-adapter.js
+// node_modules/@videojs/media/dist/default/dom/html-media-adapter/html-media-adapter.js
 var HTMLMediaAdapter = class extends EventTarget {
 	#target = null;
 	#eventTypes = new Set();
@@ -121,18 +117,15 @@ var HTMLMediaAdapter = class extends EventTarget {
 		if (!target || this.#target === target) return;
 		this.#target = target;
 		for (const type of this.#eventTypes) target.addEventListener(type, this.#forwardEvent);
-		for (const component of getMediaExtensions(this).values()) component.attach?.(target);
 	}
 	detach() {
 		if (!this.#target) return;
-		for (const component of getMediaExtensions(this).values()) component.detach?.();
 		for (const type of this.#eventTypes) this.#target.removeEventListener(type, this.#forwardEvent);
 		this.#target = null;
 	}
 	destroy() {
 		this.detach();
 		this.#eventTypes.clear();
-		getMediaExtensions(this).clear();
 	}
 	querySelectorAll(selectors) {
 		return this.target?.querySelectorAll(selectors) ?? [];
@@ -154,166 +147,164 @@ var HTMLMediaAdapter = class extends EventTarget {
 		this.dispatchEvent(new event.constructor(event.type, event));
 	};
 	get streamType() {
-		return getMediaProp(this, "streamType") ?? this.#streamType;
+		return this.target?.streamType ?? this.#streamType;
 	}
 	set streamType(value) {
 		if (this.streamType === value) return;
 		this.#streamType = value;
-		setMediaProp(this, "streamType", value);
+		if (this.target) this.target.streamType = value;
 		this.dispatchEvent(new Event("streamtypechange"));
 	}
 	get liveEdgeStart() {
-		return getMediaProp(this, "liveEdgeStart") ?? NaN;
+		return this.target?.liveEdgeStart ?? NaN;
 	}
 	get targetLiveWindow() {
-		return getMediaProp(this, "targetLiveWindow") ?? NaN;
+		return this.target?.targetLiveWindow ?? NaN;
 	}
 	get contentData() {
-		return getMediaProp(this, "contentData");
+		return this.target?.contentData;
 	}
 	get title() {
-		return getMediaProp(this, "title") ?? "";
+		return this.target?.title ?? "";
 	}
 	set title(value) {
-		setMediaProp(this, "title", value);
+		if (this.target) this.target.title = value;
 	}
 	get controls() {
-		return getMediaProp(this, "controls") ?? false;
+		return this.target?.controls ?? false;
 	}
 	set controls(value) {
-		setMediaProp(this, "controls", value);
+		if (this.target) this.target.controls = value;
 	}
 	get paused() {
-		return getMediaProp(this, "paused") ?? true;
+		return this.target?.paused ?? true;
 	}
 	get ended() {
-		return getMediaProp(this, "ended") ?? false;
+		return this.target?.ended ?? false;
 	}
 	get loop() {
-		return getMediaProp(this, "loop") ?? false;
+		return this.target?.loop ?? false;
 	}
 	set loop(value) {
-		setMediaProp(this, "loop", value);
+		if (this.target) this.target.loop = value;
 	}
 	play() {
-		return getMediaOwner(this, "play")?.play?.() ?? Promise.reject(new DOMException("No media is attached.", "NotSupportedError"));
+		return this.target?.play?.() ?? Promise.reject(new DOMException("No media is attached.", "NotSupportedError"));
 	}
 	pause() {
-		getMediaOwner(this, "pause")?.pause?.();
+		this.target?.pause?.();
 	}
 	get autoplay() {
-		return getMediaProp(this, "autoplay") ?? false;
+		return this.target?.autoplay ?? false;
 	}
 	set autoplay(value) {
-		setMediaProp(this, "autoplay", value);
+		if (this.target) this.target.autoplay = value;
 	}
 	get currentTime() {
-		return getMediaProp(this, "currentTime") ?? 0;
+		return this.target?.currentTime ?? 0;
 	}
 	set currentTime(value) {
-		setMediaProp(this, "currentTime", value);
+		if (this.target) this.target.currentTime = value;
 	}
 	get duration() {
-		return getMediaProp(this, "duration") ?? NaN;
+		return this.target?.duration ?? NaN;
 	}
 	get seeking() {
-		return getMediaProp(this, "seeking") ?? false;
+		return this.target?.seeking ?? false;
 	}
 	get src() {
-		return getMediaProp(this, "src") ?? "";
+		return this.target?.src ?? "";
 	}
 	set src(value) {
-		setMediaProp(this, "src", value);
+		if (this.target) this.target.src = value;
 	}
 	get currentSrc() {
-		return getMediaProp(this, "currentSrc") ?? "";
+		return this.target?.currentSrc ?? "";
 	}
 	get readyState() {
-		return getMediaProp(this, "readyState") ?? 0;
+		return this.target?.readyState ?? 0;
 	}
 	get preload() {
-		return getMediaProp(this, "preload") ?? "metadata";
+		return this.target?.preload ?? "metadata";
 	}
 	set preload(value) {
-		setMediaProp(this, "preload", value);
+		if (this.target) this.target.preload = value;
 	}
 	get crossOrigin() {
-		return getMediaProp(this, "crossOrigin") ?? null;
+		return this.target?.crossOrigin ?? null;
 	}
 	set crossOrigin(value) {
-		setMediaProp(this, "crossOrigin", value);
+		if (this.target) this.target.crossOrigin = value;
 	}
 	load() {
-		return getMediaOwner(this, "load")?.load?.();
+		return this.target?.load?.();
 	}
 	canPlayType(type) {
-		return getMediaOwner(this, "canPlayType")?.canPlayType?.(type) ?? "";
+		return this.target?.canPlayType?.(type) ?? "";
 	}
 	get volume() {
-		return getMediaProp(this, "volume") ?? 1;
+		return this.target?.volume ?? 1;
 	}
 	set volume(value) {
-		setMediaProp(this, "volume", value);
+		if (this.target) this.target.volume = value;
 	}
 	get muted() {
-		return getMediaProp(this, "muted") ?? false;
+		return this.target?.muted ?? false;
 	}
 	set muted(value) {
-		setMediaProp(this, "muted", value);
+		if (this.target) this.target.muted = value;
 	}
 	get defaultMuted() {
-		return getMediaProp(this, "defaultMuted") ?? false;
+		return this.target?.defaultMuted ?? false;
 	}
 	set defaultMuted(value) {
-		setMediaProp(this, "defaultMuted", value);
+		if (this.target) this.target.defaultMuted = value;
 	}
 	get playbackRate() {
-		return getMediaProp(this, "playbackRate") ?? 1;
+		return this.target?.playbackRate ?? 1;
 	}
 	set playbackRate(value) {
-		setMediaProp(this, "playbackRate", value);
+		if (this.target) this.target.playbackRate = value;
 	}
 	get defaultPlaybackRate() {
-		return getMediaProp(this, "defaultPlaybackRate") ?? 1;
+		return this.target?.defaultPlaybackRate ?? 1;
 	}
 	set defaultPlaybackRate(value) {
-		setMediaProp(this, "defaultPlaybackRate", value);
+		if (this.target) this.target.defaultPlaybackRate = value;
 	}
 	get buffered() {
-		return getMediaProp(this, "buffered") ?? EMPTY_TIME_RANGES;
+		return this.target?.buffered ?? EMPTY_TIME_RANGES;
 	}
 	get seekable() {
-		return getMediaProp(this, "seekable") ?? EMPTY_TIME_RANGES;
+		return this.target?.seekable ?? EMPTY_TIME_RANGES;
 	}
 	get played() {
-		return getMediaProp(this, "played") ?? EMPTY_TIME_RANGES;
+		return this.target?.played ?? EMPTY_TIME_RANGES;
 	}
 	get error() {
-		return getMediaProp(this, "error") ?? null;
+		return this.target?.error ?? null;
 	}
 	get textTracks() {
-		return getMediaProp(this, "textTracks") ?? EMPTY_TEXT_TRACKS;
+		return this.target?.textTracks ?? EMPTY_TEXT_TRACKS;
 	}
 	addTextTrack(kind, label, language) {
-		return getMediaOwner(this, "addTextTrack")?.addTextTrack?.(kind, label, language);
+		return this.target?.addTextTrack?.(kind, label, language);
 	}
 	get remote() {
-		return getMediaProp(this, "remote") ?? EMPTY_REMOTE;
+		return this.target?.remote ?? EMPTY_REMOTE;
 	}
 	get disableRemotePlayback() {
-		return getMediaProp(this, "disableRemotePlayback") ?? false;
+		return this.target?.disableRemotePlayback ?? false;
 	}
 	set disableRemotePlayback(value) {
-		setMediaProp(this, "disableRemotePlayback", value);
+		if (this.target) this.target.disableRemotePlayback = value;
 	}
 };
-//#endregion
-//#region node_modules/@videojs/utils/dist/string/escape-html.js
+// node_modules/@videojs/utils/dist/string/escape-html.js
 function escapeHtml(str) {
 	return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/`/g, "&#96;");
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/dom/attributes.js
+// node_modules/@videojs/utils/dist/dom/attributes.js
 function namedNodeMapToObject(namedNodeMap) {
 	const obj = {};
 	for (const attr of namedNodeMap) obj[attr.name] = attr.value;
@@ -328,52 +319,27 @@ function serializeAttributes(attrs) {
 	}
 	return html;
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/dom/listen.js
+// node_modules/@videojs/utils/dist/dom/listen.js
 function listen(target, type, listener, options) {
 	target.addEventListener(type, listener, options);
 	return () => target.removeEventListener(type, listener, options);
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/predicate/predicate.js
-function isFunction(value) {
-	return typeof value === "function";
-}
-function isUndefined(value) {
-	return typeof value === "undefined";
-}
-function isObject(value) {
-	return value !== null && typeof value === "object";
-}
-function hasMethods(value, methods) {
-	if (!isObject(value)) return false;
-	return methods.every((method) => isFunction(value[method]));
-}
-function isPlainObject(value) {
-	if (!isObject(value)) return false;
-	const proto = Object.getPrototypeOf(value);
-	return proto === null || proto === Object.prototype;
-}
-//#endregion
-//#region node_modules/@videojs/utils/dist/string/casing.js
+// node_modules/@videojs/utils/dist/string/casing.js
 function kebabCase(str) {
 	return str.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/dom/text-track.js
+// node_modules/@videojs/utils/dist/dom/text-track.js
 function isCaptionOrSubtitleTrack(track) {
 	return track.kind === "captions" || track.kind === "subtitles";
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/dom/webkit.js
+// node_modules/@videojs/utils/dist/dom/webkit.js
 function supportsWebKitAirPlay() {
 	return "WebKitPlaybackTargetAvailabilityEvent" in globalThis;
 }
 function isWebKitAirPlayCapable(media) {
 	return supportsWebKitAirPlay() && "webkitCurrentPlaybackTargetIsWireless" in media;
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/object/deep-equal.js
+// node_modules/@videojs/utils/dist/object/deep-equal.js
 function deepEqual(a, b) {
 	if (Object.is(a, b)) return true;
 	if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => deepEqual(value, b[i]));
@@ -382,22 +348,19 @@ function deepEqual(a, b) {
 	const keysB = Object.keys(b).filter((key) => !isUndefined(b[key]));
 	return keysA.length === keysB.length && keysA.every((key) => deepEqual(a[key], b[key]));
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/object/omit.js
+// node_modules/@videojs/utils/dist/object/omit.js
 function omit(obj, keys) {
 	const result = {};
 	for (const key in obj) if (!keys.includes(key)) result[key] = obj[key];
 	return result;
 }
-//#endregion
-//#region node_modules/@videojs/utils/dist/object/pick.js
+// node_modules/@videojs/utils/dist/object/pick.js
 function pick(obj, keys) {
 	const result = {};
 	for (const key of keys) if (Object.hasOwn(obj, key)) result[key] = obj[key];
 	return result;
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/dom/custom-media-element/custom-media-element.js
+// node_modules/@videojs/media/dist/default/dom/custom-media-element/custom-media-element.js
 var VideoCSSVars = {
 	borderRadius: "--media-video-border-radius",
 	objectFit: "--media-object-fit",
@@ -687,32 +650,31 @@ function CustomMediaElement(tag, PlaybackAdapter) {
 function getAttrsFromProps(props) {
 	return Object.keys(props).map((prop) => attributeName(prop, props));
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/dom/html-video-adapter/html-video-adapter.js
+// node_modules/@videojs/media/dist/default/dom/html-video-adapter/html-video-adapter.js
 var HTMLVideoAdapter = class extends HTMLMediaAdapter {
 	get poster() {
-		return getMediaProp(this, "poster") ?? "";
+		return this.target?.poster ?? "";
 	}
 	set poster(value) {
-		setMediaProp(this, "poster", value);
+		if (this.target) this.target.poster = value;
 	}
 	get playsInline() {
-		return getMediaProp(this, "playsInline") ?? false;
+		return this.target?.playsInline ?? false;
 	}
 	set playsInline(value) {
-		setMediaProp(this, "playsInline", value);
+		if (this.target) this.target.playsInline = value;
 	}
 	get videoWidth() {
-		return getMediaProp(this, "videoWidth") ?? 0;
+		return this.target?.videoWidth ?? 0;
 	}
 	get videoHeight() {
-		return getMediaProp(this, "videoHeight") ?? 0;
+		return this.target?.videoHeight ?? 0;
 	}
 	get disablePictureInPicture() {
-		return getMediaProp(this, "disablePictureInPicture") ?? false;
+		return this.target?.disablePictureInPicture ?? false;
 	}
 	set disablePictureInPicture(value) {
-		setMediaProp(this, "disablePictureInPicture", value);
+		if (this.target) this.target.disablePictureInPicture = value;
 	}
 	get webkitCurrentPlaybackTargetIsWireless() {
 		return this.target?.webkitCurrentPlaybackTargetIsWireless;
@@ -753,8 +715,7 @@ var HTMLVideoAdapter = class extends HTMLMediaAdapter {
 		return globalThis.document?.exitFullscreen();
 	}
 };
-//#endregion
-//#region node_modules/hls.js/dist/hls.mjs
+// node_modules/hls.js/dist/hls.mjs
 var isFiniteNumber = Number.isFinite || function(value) {
 	return typeof value === "number" && isFinite(value);
 };
@@ -1093,7 +1054,7 @@ function enableLogs(debugConfig, context, id) {
 			newLogger[key] = getLoggerFn(key, debugConfig, id);
 		});
 		try {
-			newLogger.log(`Debug logs enabled for "${context}" in hls.js version 1.6.7`);
+			newLogger.log(`Debug logs enabled for "${context}" in hls.js version 1.6.19`);
 		} catch (e) {
 			return createLogger();
 		}
@@ -1161,7 +1122,7 @@ function utf8ArrayToStr(array, exitOnNull = false) {
 	}
 	return out;
 }
-var Hex = { hexDump: function(array) {
+function arrayToHex(array) {
 	let str = "";
 	for (let i = 0; i < array.length; i++) {
 		let h = array[i].toString(16);
@@ -1169,7 +1130,7 @@ var Hex = { hexDump: function(array) {
 		str += h;
 	}
 	return str;
-} };
+}
 function hexToArrayBuffer(str) {
 	return Uint8Array.from(str.replace(/^0x/, "").replace(/([\da-fA-F]{2}) ?/g, "0x$1 ").replace(/ +$/, "").split(" ")).buffer;
 }
@@ -1410,7 +1371,7 @@ var Fragment = class extends BaseSegment {
 			const total = this.stats.total;
 			if (total) return total;
 		}
-		if (this.byteRange) {
+		if (this.byteRange.length) {
 			const start = this.byteRange[0];
 			const end = this.byteRange[1];
 			if (isFiniteNumber(start) && isFiniteNumber(end)) return end - start;
@@ -1426,14 +1387,16 @@ var Fragment = class extends BaseSegment {
 		this._bitrate = value;
 	}
 	get decryptdata() {
+		var _this$_decryptdata;
 		const { levelkeys } = this;
-		if (!levelkeys && !this._decryptdata) return null;
-		if (!this._decryptdata && this.levelkeys && !this.levelkeys.NONE) {
-			const key = this.levelkeys.identity;
-			if (key) this._decryptdata = key.getDecryptData(this.sn);
-			else {
-				const keyFormats = Object.keys(this.levelkeys);
-				if (keyFormats.length === 1) return this._decryptdata = this.levelkeys[keyFormats[0]].getDecryptData(this.sn);
+		if (!levelkeys || levelkeys.NONE) return null;
+		if (levelkeys.identity) {
+			if (!this._decryptdata) this._decryptdata = levelkeys.identity.getDecryptData(this.sn);
+		} else if (!((_this$_decryptdata = this._decryptdata) != null && _this$_decryptdata.keyId)) {
+			const keyFormats = Object.keys(levelkeys);
+			if (keyFormats.length === 1) {
+				const levelKey = this._decryptdata = levelkeys[keyFormats[0]] || null;
+				if (levelKey) this._decryptdata = levelKey.getDecryptData(this.sn, levelkeys);
 			}
 		}
 		return this._decryptdata;
@@ -1447,12 +1410,13 @@ var Fragment = class extends BaseSegment {
 		return this.programDateTime + duration * 1e3;
 	}
 	get encrypted() {
-		var _this$_decryptdata;
-		if ((_this$_decryptdata = this._decryptdata) != null && _this$_decryptdata.encrypted) return true;
+		var _this$_decryptdata2;
+		if ((_this$_decryptdata2 = this._decryptdata) != null && _this$_decryptdata2.encrypted) return true;
 		else if (this.levelkeys) {
+			var _this$levelkeys$keyFo;
 			const keyFormats = Object.keys(this.levelkeys);
 			const len = keyFormats.length;
-			if (len > 1 || len === 1 && this.levelkeys[keyFormats[0]].encrypted) return true;
+			if (len > 1 || len === 1 && (_this$levelkeys$keyFo = this.levelkeys[keyFormats[0]]) != null && _this$levelkeys$keyFo.encrypted) return true;
 		}
 		return false;
 	}
@@ -1490,9 +1454,11 @@ var Fragment = class extends BaseSegment {
 		if (this._ref) this._ref.duration = value;
 	}
 	setKeyFormat(keyFormat) {
-		if (this.levelkeys) {
-			const key = this.levelkeys[keyFormat];
-			if (key && !this._decryptdata) this._decryptdata = key.getDecryptData(this.sn);
+		const levelkeys = this.levelkeys;
+		if (levelkeys) {
+			var _this$_decryptdata3;
+			const key = levelkeys[keyFormat];
+			if (key && !((_this$_decryptdata3 = this._decryptdata) != null && _this$_decryptdata3.keyId)) this._decryptdata = key.getDecryptData(this.sn, levelkeys);
 		}
 	}
 	abortRequests() {
@@ -1887,40 +1853,51 @@ function addLeadingZero(num) {
 	return (num < 10 ? "0" : "") + num;
 }
 function patchEncyptionData(initSegment, decryptdata) {
-	if (!initSegment || !decryptdata) return initSegment;
+	if (!initSegment || !decryptdata) return;
 	const keyId = decryptdata.keyId;
-	if (keyId && decryptdata.isCommonEncryption) findBox(initSegment, ["moov", "trak"]).forEach((trak) => {
-		const sampleEntries = findBox(trak, [
+	if (keyId && decryptdata.isCommonEncryption) applyToTencBoxes(initSegment, (tenc, isAudio) => {
+		const tencKeyId = tenc.subarray(8, 24);
+		if (!tencKeyId.some((b) => b !== 0)) {
+			logger.log(`[eme] Patching keyId in 'enc${isAudio ? "a" : "v"}>sinf>>tenc' box: ${arrayToHex(tencKeyId)} -> ${arrayToHex(keyId)}`);
+			tenc.set(keyId, 8);
+		}
+	});
+}
+function parseKeyIdsFromTenc(initSegment) {
+	const keyIds = [];
+	applyToTencBoxes(initSegment, (tenc) => keyIds.push(tenc.subarray(8, 24)));
+	return keyIds;
+}
+function applyToTencBoxes(initSegment, predicate) {
+	findBox(initSegment, ["moov", "trak"]).forEach((trak) => {
+		const stsd = findBox(trak, [
 			"mdia",
 			"minf",
 			"stbl",
 			"stsd"
-		])[0].subarray(8);
+		])[0];
+		if (!stsd) return;
+		const sampleEntries = stsd.subarray(8);
 		let encBoxes = findBox(sampleEntries, ["enca"]);
 		const isAudio = encBoxes.length > 0;
 		if (!isAudio) encBoxes = findBox(sampleEntries, ["encv"]);
 		encBoxes.forEach((enc) => {
 			findBox(isAudio ? enc.subarray(28) : enc.subarray(78), ["sinf"]).forEach((sinf) => {
 				const tenc = parseSinf(sinf);
-				if (tenc) {
-					const tencKeyId = tenc.subarray(8, 24);
-					if (!tencKeyId.some((b) => b !== 0)) {
-						logger.log(`[eme] Patching keyId in 'enc${isAudio ? "a" : "v"}>sinf>>tenc' box: ${Hex.hexDump(tencKeyId)} -> ${Hex.hexDump(keyId)}`);
-						tenc.set(keyId, 8);
-					}
-				}
+				if (tenc) predicate(tenc, isAudio);
 			});
 		});
 	});
-	return initSegment;
 }
 function parseSinf(sinf) {
 	const schm = findBox(sinf, ["schm"])[0];
 	if (schm) {
 		const scheme = bin2str(schm.subarray(4, 8));
-		if (scheme === "cbcs" || scheme === "cenc") return findBox(sinf, ["schi", "tenc"])[0];
+		if (scheme === "cbcs" || scheme === "cenc") {
+			const tenc = findBox(sinf, ["schi", "tenc"])[0];
+			if (tenc) return tenc;
+		}
 	}
-	return null;
 }
 function getSampleData(data, initData, logger) {
 	const tracks = {};
@@ -1931,13 +1908,14 @@ function getSampleData(data, initData, logger) {
 		const id = readUint32(tfhd, 4);
 		const track = initData[id];
 		if (!track) continue;
-		const trackTimes = tracks[id] || (tracks[id] = {
+		tracks[id] || (tracks[id] = {
 			start: NaN,
 			duration: 0,
 			sampleCount: 0,
 			timescale: track.timescale,
 			type: track.type
 		});
+		const trackTimes = tracks[id];
 		const tfdt = findBox(traf, ["tfdt"])[0];
 		if (tfdt) {
 			const version = tfdt[0];
@@ -2358,7 +2336,7 @@ function mp4pssh(systemId, keyids, data) {
 		if (keyids.length > 0) new DataView(kidCount.buffer).setUint32(0, keyids.length, false);
 	} else kidCount = new Uint8Array();
 	const dataSize = new Uint8Array(4);
-	if (data && data.byteLength > 0) new DataView(dataSize.buffer).setUint32(0, data.byteLength, false);
+	if (data.byteLength > 0) new DataView(dataSize.buffer).setUint32(0, data.byteLength, false);
 	return mp4Box([
 		112,
 		115,
@@ -2369,7 +2347,72 @@ function mp4pssh(systemId, keyids, data) {
 		0,
 		0,
 		0
-	]), systemId, kidCount, kids, dataSize, data || new Uint8Array());
+	]), systemId, kidCount, kids, dataSize, data);
+}
+function parseMultiPssh(initData) {
+	const results = [];
+	if (initData instanceof ArrayBuffer) {
+		const length = initData.byteLength;
+		let offset = 0;
+		while (offset + 32 < length) {
+			const pssh = parsePssh(new DataView(initData, offset));
+			results.push(pssh);
+			offset += pssh.size;
+		}
+	}
+	return results;
+}
+function parsePssh(view) {
+	const size = view.getUint32(0);
+	const offset = view.byteOffset;
+	const length = view.byteLength;
+	if (length < size) return {
+		offset,
+		size: length
+	};
+	if (view.getUint32(4) !== 1886614376) return {
+		offset,
+		size
+	};
+	const version = view.getUint32(8) >>> 24;
+	if (version !== 0 && version !== 1) return {
+		offset,
+		size
+	};
+	const buffer = view.buffer;
+	const systemId = arrayToHex(new Uint8Array(buffer, offset + 12, 16));
+	let kids = null;
+	let data = null;
+	let dataSizeOffset = 0;
+	if (version === 0) dataSizeOffset = 28;
+	else {
+		const kidCounts = view.getUint32(28);
+		if (!kidCounts || length < 32 + kidCounts * 16) return {
+			offset,
+			size
+		};
+		kids = [];
+		for (let i = 0; i < kidCounts; i++) kids.push(new Uint8Array(buffer, offset + 32 + i * 16, 16));
+		dataSizeOffset = 32 + kidCounts * 16;
+	}
+	if (!dataSizeOffset) return {
+		offset,
+		size
+	};
+	const dataSizeOrKidCount = view.getUint32(dataSizeOffset);
+	if (size - 32 < dataSizeOrKidCount) return {
+		offset,
+		size
+	};
+	data = new Uint8Array(buffer, offset + dataSizeOffset + 4, dataSizeOrKidCount);
+	return {
+		version,
+		systemId,
+		kids,
+		data,
+		offset,
+		size
+	};
 }
 var userAgentHevcSupportIsInaccurate = () => {
 	return /\(Windows.+Firefox\//i.test(navigator.userAgent);
@@ -2572,24 +2615,26 @@ function getM2TSSupportedAudioTypes(preferManagedMediaSource) {
 function getCodecsForMimeType(mimeType) {
 	return mimeType.replace(/^.+codecs=["']?([^"']+).*$/, "$1");
 }
+var supportedResult = {
+	supported: true,
+	powerEfficient: true,
+	smooth: true
+};
+var unsupportedResult = {
+	supported: false,
+	smooth: false,
+	powerEfficient: false
+};
 var SUPPORTED_INFO_DEFAULT = {
 	supported: true,
 	configurations: [],
-	decodingInfoResults: [{
-		supported: true,
-		powerEfficient: true,
-		smooth: true
-	}]
+	decodingInfoResults: [supportedResult]
 };
 function getUnsupportedResult(error, configurations) {
 	return {
 		supported: false,
 		configurations,
-		decodingInfoResults: [{
-			supported: false,
-			smooth: false,
-			powerEfficient: false
-		}],
+		decodingInfoResults: [unsupportedResult],
 		error
 	};
 }
@@ -3543,7 +3588,7 @@ var AbrController = class extends Logger {
 		const ttfbEstimateSec = this.bwEstimator.getEstimateTTFB() / 1e3;
 		const levelsSkipped = [];
 		for (let i = maxAutoLevel; i >= minAutoLevel; i--) {
-			var _levelInfo$supportedR, _levelInfo$supportedR2;
+			var _levelInfo$supportedR;
 			const levelInfo = levels[i];
 			const upSwitch = i > selectionBaseLevel;
 			if (!levelInfo) continue;
@@ -3565,10 +3610,12 @@ var AbrController = class extends Logger {
 								if (this.hls.loadLevel === -1) this.hls.nextLoadLevel = 0;
 							}
 						} else if (decodingInfo.decodingInfoResults.some((info) => info.smooth === false || info.powerEfficient === false)) this.log(`MediaCapabilities decodingInfo for level ${index} not smooth or powerEfficient: ${stringify(decodingInfo)}`);
+					}).catch((error) => {
+						this.warn(`Error handling MediaCapabilities decodingInfo: ${error}`);
 					});
 				} else levelInfo.supportedResult = SUPPORTED_INFO_DEFAULT;
 			}
-			if (currentCodecSet && levelInfo.codecSet !== currentCodecSet || currentVideoRange && levelInfo.videoRange !== currentVideoRange || upSwitch && currentFrameRate > levelInfo.frameRate || !upSwitch && currentFrameRate > 0 && currentFrameRate < levelInfo.frameRate || (_levelInfo$supportedR = levelInfo.supportedResult) != null && (_levelInfo$supportedR2 = _levelInfo$supportedR.decodingInfoResults) != null && _levelInfo$supportedR2.some((info) => info.smooth === false)) {
+			if (currentCodecSet && levelInfo.codecSet !== currentCodecSet || currentVideoRange && levelInfo.videoRange !== currentVideoRange || upSwitch && currentFrameRate > levelInfo.frameRate || !upSwitch && currentFrameRate > 0 && currentFrameRate < levelInfo.frameRate || (_levelInfo$supportedR = levelInfo.supportedResult) != null && (_levelInfo$supportedR = _levelInfo$supportedR.decodingInfoResults) != null && _levelInfo$supportedR.some((info) => info.smooth === false)) {
 				if (!firstSelection || i !== minStartIndex) {
 					levelsSkipped.push(i);
 					continue;
@@ -3693,6 +3740,12 @@ function isTimeoutError(error) {
 	}
 	return false;
 }
+function isKeyError(error) {
+	return error.details.startsWith("key");
+}
+function isUnusableKeyError(error) {
+	return isKeyError(error) && !!error.frag && !error.frag.decryptdata;
+}
 function getRetryConfig(loadPolicy, error) {
 	const isTimeout = isTimeoutError(error);
 	return loadPolicy.default[`${isTimeout ? "timeout" : "error"}Retry`];
@@ -3714,7 +3767,10 @@ function shouldRetry(retryConfig, retryCount, isTimeout, loaderResponse) {
 	return retryConfig.shouldRetry ? retryConfig.shouldRetry(retryConfig, retryCount, isTimeout, loaderResponse, retry) : retry;
 }
 function retryForHttpStatus(httpStatus) {
-	return httpStatus === 0 && navigator.onLine === false || !!httpStatus && (httpStatus < 400 || httpStatus > 499);
+	return offlineHttpStatus(httpStatus) || !!httpStatus && (httpStatus < 400 || httpStatus > 499);
+}
+function offlineHttpStatus(httpStatus) {
+	return httpStatus === 0 && navigator.onLine === false;
 }
 var NetworkErrorAction = {
 	DoNothing: 0,
@@ -3728,14 +3784,14 @@ var ErrorActionFlags = {
 	None: 0,
 	MoveAllAlternatesMatchingHost: 1,
 	MoveAllAlternatesMatchingHDCP: 2,
-	SwitchToSDR: 4
+	MoveAllAlternatesMatchingKey: 4,
+	SwitchToSDR: 8
 };
 var ErrorController = class extends Logger {
 	constructor(hls) {
 		super("error-controller", hls.logger);
 		this.hls = void 0;
 		this.playlistError = 0;
-		this.penalizedRenditions = {};
 		this.hls = hls;
 		this.registerListeners();
 	}
@@ -3756,18 +3812,36 @@ var ErrorController = class extends Logger {
 	destroy() {
 		this.unregisterListeners();
 		this.hls = null;
-		this.penalizedRenditions = {};
 	}
 	startLoad(startPosition) {}
 	stopLoad() {
 		this.playlistError = 0;
 	}
 	getVariantLevelIndex(frag) {
-		return (frag == null ? void 0 : frag.type) === PlaylistLevelType.MAIN ? frag.level : this.hls.loadLevel;
+		if ((frag == null ? void 0 : frag.type) === PlaylistLevelType.MAIN) return frag.level;
+		return this.getVariantIndex();
+	}
+	getVariantIndex() {
+		var _hls$loadLevelObj;
+		const hls = this.hls;
+		const currentLevel = hls.currentLevel;
+		if ((_hls$loadLevelObj = hls.loadLevelObj) != null && _hls$loadLevelObj.details || currentLevel === -1) return hls.loadLevel;
+		return currentLevel;
+	}
+	variantHasKey(level, keyInError) {
+		if (level) {
+			var _level$details;
+			if ((_level$details = level.details) != null && _level$details.hasKey(keyInError)) return true;
+			const audioGroupsIds = level.audioGroups;
+			if (audioGroupsIds) return this.hls.allAudioTracks.filter((track) => audioGroupsIds.indexOf(track.groupId) >= 0).some((track) => {
+				var _track$details;
+				return (_track$details = track.details) == null ? void 0 : _track$details.hasKey(keyInError);
+			});
+		}
+		return false;
 	}
 	onManifestLoading() {
 		this.playlistError = 0;
-		this.penalizedRenditions = {};
 	}
 	onLevelUpdated() {
 		this.playlistError = 0;
@@ -3796,9 +3870,9 @@ var ErrorController = class extends Logger {
 			case ErrorDetails.LEVEL_EMPTY_ERROR:
 			case ErrorDetails.LEVEL_PARSING_ERROR:
 				{
-					var _data$context, _data$context$levelDe;
+					var _data$context;
 					const levelIndex = data.parent === PlaylistLevelType.MAIN ? data.level : hls.loadLevel;
-					if (data.details === ErrorDetails.LEVEL_EMPTY_ERROR && !!((_data$context = data.context) != null && (_data$context$levelDe = _data$context.levelDetails) != null && _data$context$levelDe.live)) data.errorAction = this.getPlaylistRetryOrSwitchAction(data, levelIndex);
+					if (data.details === ErrorDetails.LEVEL_EMPTY_ERROR && !!((_data$context = data.context) != null && (_data$context = _data$context.levelDetails) != null && _data$context.live)) data.errorAction = this.getPlaylistRetryOrSwitchAction(data, levelIndex);
 					else {
 						data.levelRetry = false;
 						data.errorAction = this.getLevelSwitchAction(data, levelIndex);
@@ -3824,16 +3898,18 @@ var ErrorController = class extends Logger {
 				}
 				return;
 			case ErrorDetails.KEY_SYSTEM_STATUS_OUTPUT_RESTRICTED:
-				{
-					const level = hls.loadLevelObj;
-					const restrictedHdcpLevel = level == null ? void 0 : level.attrs["HDCP-LEVEL"];
-					if (restrictedHdcpLevel) data.errorAction = {
-						action: NetworkErrorAction.SendAlternateToPenaltyBox,
-						flags: ErrorActionFlags.MoveAllAlternatesMatchingHDCP,
-						hdcpLevel: restrictedHdcpLevel
-					};
-					else this.keySystemError(data);
-				}
+				data.errorAction = {
+					action: NetworkErrorAction.SendAlternateToPenaltyBox,
+					flags: ErrorActionFlags.MoveAllAlternatesMatchingHDCP
+				};
+				return;
+			case ErrorDetails.KEY_SYSTEM_SESSION_UPDATE_FAILED:
+			case ErrorDetails.KEY_SYSTEM_STATUS_INTERNAL_ERROR:
+			case ErrorDetails.KEY_SYSTEM_NO_SESSION:
+				data.errorAction = {
+					action: NetworkErrorAction.SendAlternateToPenaltyBox,
+					flags: ErrorActionFlags.MoveAllAlternatesMatchingKey
+				};
 				return;
 			case ErrorDetails.BUFFER_ADD_CODEC_ERROR:
 			case ErrorDetails.REMUX_ALLOC_ERROR:
@@ -3853,12 +3929,10 @@ var ErrorController = class extends Logger {
 				data.errorAction = createDoNothingErrorAction();
 				return;
 		}
-		if (data.type === ErrorTypes.KEY_SYSTEM_ERROR) this.keySystemError(data);
-	}
-	keySystemError(data) {
-		const levelIndex = this.getVariantLevelIndex(data.frag);
-		data.levelRetry = false;
-		data.errorAction = this.getLevelSwitchAction(data, levelIndex);
+		if (data.type === ErrorTypes.KEY_SYSTEM_ERROR) {
+			data.levelRetry = false;
+			data.errorAction = createDoNothingErrorAction();
+		}
 	}
 	getPlaylistRetryOrSwitchAction(data, levelIndex) {
 		const hls = this.hls;
@@ -3882,16 +3956,18 @@ var ErrorController = class extends Logger {
 		const variantLevelIndex = this.getVariantLevelIndex(data.frag);
 		const level = hls.levels[variantLevelIndex];
 		const { fragLoadPolicy, keyLoadPolicy } = hls.config;
-		const retryConfig = getRetryConfig(data.details.startsWith("key") ? keyLoadPolicy : fragLoadPolicy, data);
+		const retryConfig = getRetryConfig(isKeyError(data) ? keyLoadPolicy : fragLoadPolicy, data);
 		const fragmentErrors = hls.levels.reduce((acc, level) => acc + level.fragmentError, 0);
 		if (level) {
 			if (data.details !== ErrorDetails.FRAG_GAP) level.fragmentError++;
-			if (shouldRetry(retryConfig, fragmentErrors, isTimeoutError(data), data.response)) return {
-				action: NetworkErrorAction.RetryRequest,
-				flags: ErrorActionFlags.None,
-				retryConfig,
-				retryCount: fragmentErrors
-			};
+			if (!isUnusableKeyError(data)) {
+				if (shouldRetry(retryConfig, fragmentErrors, isTimeoutError(data), data.response)) return {
+					action: NetworkErrorAction.RetryRequest,
+					flags: ErrorActionFlags.None,
+					retryConfig,
+					retryCount: fragmentErrors
+				};
+			}
 		}
 		const errorAction = this.getLevelSwitchAction(data, variantLevelIndex);
 		if (retryConfig) {
@@ -3928,7 +4004,7 @@ var ErrorController = class extends Logger {
 							if (fragCandidate != null && fragCandidate.gap) continue;
 						}
 					} else if (playlistErrorType === PlaylistContextType.AUDIO_TRACK && levelCandidate.hasAudioGroup(playlistErrorGroupId) || playlistErrorType === PlaylistContextType.SUBTITLE_TRACK && levelCandidate.hasSubtitleGroup(playlistErrorGroupId)) continue;
-					else if (fragErrorType === PlaylistLevelType.AUDIO && (_level$audioGroups = level.audioGroups) != null && _level$audioGroups.some((groupId) => levelCandidate.hasAudioGroup(groupId)) || fragErrorType === PlaylistLevelType.SUBTITLE && (_level$subtitleGroups = level.subtitleGroups) != null && _level$subtitleGroups.some((groupId) => levelCandidate.hasSubtitleGroup(groupId)) || findAudioCodecAlternate && level.audioCodec === levelCandidate.audioCodec || !findAudioCodecAlternate && level.audioCodec !== levelCandidate.audioCodec || findVideoCodecAlternate && level.codecSet === levelCandidate.codecSet) continue;
+					else if (fragErrorType === PlaylistLevelType.AUDIO && (_level$audioGroups = level.audioGroups) != null && _level$audioGroups.some((groupId) => levelCandidate.hasAudioGroup(groupId)) || fragErrorType === PlaylistLevelType.SUBTITLE && (_level$subtitleGroups = level.subtitleGroups) != null && _level$subtitleGroups.some((groupId) => levelCandidate.hasSubtitleGroup(groupId)) || findAudioCodecAlternate && level.audioCodec === levelCandidate.audioCodec || findVideoCodecAlternate && level.codecSet === levelCandidate.codecSet || !findAudioCodecAlternate && level.codecSet !== levelCandidate.codecSet) continue;
 					nextLevel = candidate;
 					break;
 				}
@@ -3971,17 +4047,47 @@ var ErrorController = class extends Logger {
 		const hls = this.hls;
 		const errorAction = data.errorAction;
 		if (!errorAction) return;
-		const { flags, hdcpLevel, nextAutoLevel } = errorAction;
+		const { flags } = errorAction;
+		const nextAutoLevel = errorAction.nextAutoLevel;
 		switch (flags) {
 			case ErrorActionFlags.None:
 				this.switchLevel(data, nextAutoLevel);
 				break;
-			case ErrorActionFlags.MoveAllAlternatesMatchingHDCP:
-				if (hdcpLevel) {
-					hls.maxHdcpLevel = HdcpLevels[HdcpLevels.indexOf(hdcpLevel) - 1];
+			case ErrorActionFlags.MoveAllAlternatesMatchingHDCP: {
+				const levelIndex = this.getVariantLevelIndex(data.frag);
+				const level = hls.levels[levelIndex];
+				const restrictedHdcpLevel = level == null ? void 0 : level.attrs["HDCP-LEVEL"];
+				errorAction.hdcpLevel = restrictedHdcpLevel;
+				if (restrictedHdcpLevel === "NONE") this.warn(`HDCP policy resticted output with HDCP-LEVEL=NONE`);
+				else if (restrictedHdcpLevel) {
+					hls.maxHdcpLevel = HdcpLevels[HdcpLevels.indexOf(restrictedHdcpLevel) - 1];
 					errorAction.resolved = true;
+					this.warn(`Restricting playback to HDCP-LEVEL of "${hls.maxHdcpLevel}" or lower`);
+					break;
 				}
-				this.warn(`Restricting playback to HDCP-LEVEL of "${hls.maxHdcpLevel}" or lower`);
+			}
+			case ErrorActionFlags.MoveAllAlternatesMatchingKey: {
+				const levelKey = data.decryptdata;
+				if (levelKey) {
+					const levels = this.hls.levels;
+					const levelCountWithError = levels.length;
+					for (let i = levelCountWithError; i--;) if (this.variantHasKey(levels[i], levelKey)) {
+						var _levels$i$audioGroups, _data$frag3;
+						this.log(`Banned key found in level ${i} (${levels[i].bitrate}bps) or audio group "${(_levels$i$audioGroups = levels[i].audioGroups) == null ? void 0 : _levels$i$audioGroups.join(",")}" (${(_data$frag3 = data.frag) == null ? void 0 : _data$frag3.type} fragment) ${arrayToHex(levelKey.keyId || [])}`);
+						levels[i].fragmentError++;
+						levels[i].loadError++;
+						this.log(`Removing level ${i} with key error (${data.error})`);
+						this.hls.removeLevel(i);
+					}
+					const frag = data.frag;
+					if (this.hls.levels.length < levelCountWithError) errorAction.resolved = true;
+					else if (frag && frag.type !== PlaylistLevelType.MAIN) {
+						const fragLevelKey = frag.decryptdata;
+						if (fragLevelKey && !levelKey.matches(fragLevelKey)) errorAction.resolved = true;
+					}
+				}
+				break;
+			}
 		}
 		if (!errorAction.resolved) this.switchLevel(data, nextAutoLevel);
 	}
@@ -3994,7 +4100,10 @@ var ErrorController = class extends Logger {
 			if (data.details === ErrorDetails.BUFFER_ADD_CODEC_ERROR && data.mimeType && data.sourceBufferName !== "audiovideo") {
 				const codec = getCodecsForMimeType(data.mimeType);
 				const levels = this.hls.levels;
-				for (let i = levels.length; i--;) if (levels[i][`${data.sourceBufferName}Codec`] === codec) this.hls.removeLevel(i);
+				for (let i = levels.length; i--;) if (levels[i][`${data.sourceBufferName}Codec`] === codec) {
+					this.log(`Removing level ${i} for ${data.details} ("${codec}" not supported)`);
+					this.hls.removeLevel(i);
+				}
 			}
 		}
 	}
@@ -4027,29 +4136,32 @@ var FragmentTracker = class {
 	}
 	_registerListeners() {
 		const { hls } = this;
-		hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.on(Events.BUFFER_APPENDED, this.onBufferAppended, this);
-		hls.on(Events.FRAG_BUFFERED, this.onFragBuffered, this);
-		hls.on(Events.FRAG_LOADED, this.onFragLoaded, this);
+		if (hls) {
+			hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.on(Events.BUFFER_APPENDED, this.onBufferAppended, this);
+			hls.on(Events.FRAG_BUFFERED, this.onFragBuffered, this);
+			hls.on(Events.FRAG_LOADED, this.onFragLoaded, this);
+		}
 	}
 	_unregisterListeners() {
 		const { hls } = this;
-		hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.off(Events.BUFFER_APPENDED, this.onBufferAppended, this);
-		hls.off(Events.FRAG_BUFFERED, this.onFragBuffered, this);
-		hls.off(Events.FRAG_LOADED, this.onFragLoaded, this);
+		if (hls) {
+			hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.off(Events.BUFFER_APPENDED, this.onBufferAppended, this);
+			hls.off(Events.FRAG_BUFFERED, this.onFragBuffered, this);
+			hls.off(Events.FRAG_LOADED, this.onFragLoaded, this);
+		}
 	}
 	destroy() {
 		this._unregisterListeners();
-		this.fragments = this.activePartLists = this.endListFragments = this.timeRanges = null;
+		this.hls = this.fragments = this.activePartLists = this.endListFragments = this.timeRanges = null;
 	}
 	getAppendedFrag(position, levelType) {
 		const activeParts = this.activePartLists[levelType];
 		if (activeParts) for (let i = activeParts.length; i--;) {
 			const activePart = activeParts[i];
 			if (!activePart) break;
-			const appendedPTS = activePart.end;
-			if (activePart.start <= position && appendedPTS !== null && position <= appendedPTS) return activePart;
+			if (activePart.start <= position && position <= activePart.end && activePart.loaded) return activePart;
 		}
 		return this.getBufferedFrag(position, levelType);
 	}
@@ -4109,10 +4221,13 @@ var FragmentTracker = class {
 		});
 		fragmentEntity.loaded = null;
 		if (Object.keys(fragmentEntity.range).length) {
-			fragmentEntity.buffered = true;
-			if (fragmentEntity.body.endList = frag.endList || fragmentEntity.body.endList) this.endListFragments[fragmentEntity.body.type] = fragmentEntity;
+			this.bufferedEnd(fragmentEntity, frag);
 			if (!isPartial(fragmentEntity)) this.removeParts(frag.sn - 1, frag.type);
 		} else this.removeFragment(fragmentEntity.body);
+	}
+	bufferedEnd(fragmentEntity, frag) {
+		fragmentEntity.buffered = true;
+		if (fragmentEntity.body.endList = frag.endList || fragmentEntity.body.endList) this.endListFragments[fragmentEntity.body.type] = fragmentEntity;
 	}
 	removeParts(snToKeep, levelType) {
 		const activeParts = this.activePartLists[levelType];
@@ -4134,7 +4249,7 @@ var FragmentTracker = class {
 		}
 		if (fragmentEntity) {
 			fragmentEntity.loaded = null;
-			fragmentEntity.buffered = true;
+			this.bufferedEnd(fragmentEntity, frag);
 		}
 	}
 	getBufferedTimes(fragment, part, partial, timeRange) {
@@ -4290,18 +4405,18 @@ var FragmentTracker = class {
 		if (fragment.endList) delete this.endListFragments[fragment.type];
 	}
 	removeAllFragments() {
-		var _this$hls, _this$hls$latestLevel;
+		var _this$hls;
 		this.fragments = Object.create(null);
 		this.endListFragments = Object.create(null);
 		this.activePartLists = Object.create(null);
 		this.hasGaps = false;
-		const partlist = (_this$hls = this.hls) == null ? void 0 : (_this$hls$latestLevel = _this$hls.latestLevelDetails) == null ? void 0 : _this$hls$latestLevel.partList;
+		const partlist = (_this$hls = this.hls) == null || (_this$hls = _this$hls.latestLevelDetails) == null ? void 0 : _this$hls.partList;
 		if (partlist) partlist.forEach((part) => part.clearElementaryStreamInfo());
 	}
 };
 function isPartial(fragmentEntity) {
 	var _fragmentEntity$range, _fragmentEntity$range2, _fragmentEntity$range3;
-	return fragmentEntity.buffered && (fragmentEntity.body.gap || ((_fragmentEntity$range = fragmentEntity.range.video) == null ? void 0 : _fragmentEntity$range.partial) || ((_fragmentEntity$range2 = fragmentEntity.range.audio) == null ? void 0 : _fragmentEntity$range2.partial) || ((_fragmentEntity$range3 = fragmentEntity.range.audiovideo) == null ? void 0 : _fragmentEntity$range3.partial));
+	return fragmentEntity.buffered && !!(fragmentEntity.body.gap || (_fragmentEntity$range = fragmentEntity.range.video) != null && _fragmentEntity$range.partial || (_fragmentEntity$range2 = fragmentEntity.range.audio) != null && _fragmentEntity$range2.partial || (_fragmentEntity$range3 = fragmentEntity.range.audiovideo) != null && _fragmentEntity$range3.partial);
 }
 function getFragmentKey(fragment) {
 	return `${fragment.type}_${fragment.level}_${fragment.sn}`;
@@ -5483,6 +5598,16 @@ var LevelDetails = class {
 		if (this.updated || this.advanced) this.misses = Math.floor(previous.misses * .6);
 		else this.misses = previous.misses + 1;
 	}
+	hasKey(levelKey) {
+		return this.encryptedFragments.some((frag) => {
+			let decryptdata = frag.decryptdata;
+			if (!decryptdata) {
+				frag.setKeyFormat(levelKey.keyFormat);
+				decryptdata = frag.decryptdata;
+			}
+			return !!decryptdata && levelKey.matches(decryptdata);
+		});
+	}
 	get hasProgramDateTime() {
 		if (this.fragments.length) return isFiniteNumber(this.fragments[this.fragments.length - 1].programDateTime);
 		return false;
@@ -5504,13 +5629,11 @@ var LevelDetails = class {
 		return this.fragmentEnd;
 	}
 	get fragmentEnd() {
-		var _this$fragments;
-		if ((_this$fragments = this.fragments) != null && _this$fragments.length) return this.fragments[this.fragments.length - 1].end;
+		if (this.fragments.length) return this.fragments[this.fragments.length - 1].end;
 		return 0;
 	}
 	get fragmentStart() {
-		var _this$fragments2;
-		if ((_this$fragments2 = this.fragments) != null && _this$fragments2.length) return this.fragments[0].start;
+		if (this.fragments.length) return this.fragments[0].start;
 		return 0;
 	}
 	get age() {
@@ -5546,6 +5669,15 @@ var LevelDetails = class {
 		return false;
 	}
 };
+function arrayValuesMatch(a, b) {
+	if (a.length === b.length) return !a.some((value, i) => value !== b[i]);
+	return false;
+}
+function optionalArrayValuesMatch(a, b) {
+	if (!a && !b) return true;
+	if (!a || !b) return false;
+	return arrayValuesMatch(a, b);
+}
 function isFullSegmentEncryption(method) {
 	return method === "AES-128" || method === "AES-256" || method === "AES-256-CTR";
 }
@@ -5678,7 +5810,7 @@ function createMediaKeySystemConfigurations(initDataTypes, audioCodecs, videoCod
 }
 function isPersistentSessionType(drmSystemOptions) {
 	var _drmSystemOptions$ses;
-	return drmSystemOptions.sessionType === "persistent-license" || !!((_drmSystemOptions$ses = drmSystemOptions.sessionTypes) != null && _drmSystemOptions$ses.some((type) => type === "persistent-license"));
+	return !!drmSystemOptions && (drmSystemOptions.sessionType === "persistent-license" || !!((_drmSystemOptions$ses = drmSystemOptions.sessionTypes) != null && _drmSystemOptions$ses.some((type) => type === "persistent-license")));
 }
 function parsePlayReadyWRM(keyBytes) {
 	const keyBytesUtf16 = new Uint16Array(keyBytes.buffer, keyBytes.byteOffset, keyBytes.byteLength / 2);
@@ -5699,6 +5831,16 @@ var keyUriToKeyIdMap = {};
 var LevelKey = class LevelKey {
 	static clearKeyUriToKeyIdMap() {
 		keyUriToKeyIdMap = {};
+	}
+	static setKeyIdForUri(uri, keyId) {
+		keyUriToKeyIdMap[uri] = keyId;
+	}
+	static addKeyIdForUri(uri) {
+		const val = Object.keys(keyUriToKeyIdMap).length % Number.MAX_SAFE_INTEGER;
+		const keyId = new Uint8Array(16);
+		new DataView(keyId.buffer, 12, 4).setUint32(0, val);
+		keyUriToKeyIdMap[uri] = keyId;
+		return keyId;
 	}
 	constructor(method, uri, format, formatversions = [1], iv = null, keyId) {
 		this.uri = void 0;
@@ -5721,8 +5863,7 @@ var LevelKey = class LevelKey {
 		if (keyId != null && keyId.startsWith("0x")) this.keyId = new Uint8Array(hexToArrayBuffer(keyId));
 	}
 	matches(key) {
-		var _key$iv, _this$iv;
-		return key.uri === this.uri && key.method === this.method && key.encrypted === this.encrypted && key.keyFormat === this.keyFormat && key.keyFormatVersions.join(",") === this.keyFormatVersions.join(",") && ((_key$iv = key.iv) == null ? void 0 : _key$iv.join(",")) === ((_this$iv = this.iv) == null ? void 0 : _this$iv.join(","));
+		return key.uri === this.uri && key.method === this.method && key.encrypted === this.encrypted && key.keyFormat === this.keyFormat && arrayValuesMatch(key.keyFormatVersions, this.keyFormatVersions) && optionalArrayValuesMatch(key.iv, this.iv) && optionalArrayValuesMatch(key.keyId, this.keyId);
 	}
 	isSupported() {
 		if (this.method) {
@@ -5733,7 +5874,6 @@ var LevelKey = class LevelKey {
 				case KeySystemFormats.WIDEVINE:
 				case KeySystemFormats.PLAYREADY:
 				case KeySystemFormats.CLEARKEY: return [
-					"ISO-23001-7",
 					"SAMPLE-AES",
 					"SAMPLE-AES-CENC",
 					"SAMPLE-AES-CTR"
@@ -5742,25 +5882,37 @@ var LevelKey = class LevelKey {
 		}
 		return false;
 	}
-	getDecryptData(sn) {
+	getDecryptData(sn, levelKeys) {
 		if (!this.encrypted || !this.uri) return null;
-		if (isFullSegmentEncryption(this.method) && this.uri && !this.iv) {
-			if (typeof sn !== "number") {
-				logger.warn(`missing IV for initialization segment with method="${this.method}" - compliance issue`);
-				sn = 0;
+		if (isFullSegmentEncryption(this.method)) {
+			let iv = this.iv;
+			if (!iv) {
+				if (typeof sn !== "number") {
+					logger.warn(`missing IV for initialization segment with method="${this.method}" - compliance issue`);
+					sn = 0;
+				}
+				iv = createInitializationVector(sn);
 			}
-			const iv = createInitializationVector(sn);
 			return new LevelKey(this.method, this.uri, "identity", this.keyFormatVersions, iv);
 		}
-		if (this.pssh && this.keyId) return this;
+		if (this.keyId) {
+			const assignedKeyId = keyUriToKeyIdMap[this.uri];
+			if (assignedKeyId && !arrayValuesMatch(this.keyId, assignedKeyId)) LevelKey.setKeyIdForUri(this.uri, this.keyId);
+			if (this.pssh) return this;
+		}
 		const keyBytes = convertDataUriToArrayBytes(this.uri);
 		if (keyBytes) switch (this.keyFormat) {
 			case KeySystemFormats.WIDEVINE:
 				this.pssh = keyBytes;
-				if (!this.keyId && keyBytes.length >= 22) {
-					const offset = keyBytes.length - 22;
-					this.keyId = keyBytes.subarray(offset, offset + 16);
+				if (!this.keyId) {
+					const results = parseMultiPssh(keyBytes.buffer);
+					if (results.length) {
+						var _psshData$kids;
+						const psshData = results[0];
+						this.keyId = (_psshData$kids = psshData.kids) != null && _psshData$kids.length ? psshData.kids[0] : null;
+					}
 				}
+				if (!this.keyId) this.keyId = getKeyIdFromPlayReadyKey(levelKeys);
 				break;
 			case KeySystemFormats.PLAYREADY: {
 				const PlayReadyKeySystemUUID = new Uint8Array([
@@ -5797,18 +5949,33 @@ var LevelKey = class LevelKey {
 			}
 		}
 		if (!this.keyId || this.keyId.byteLength !== 16) {
-			let keyId = keyUriToKeyIdMap[this.uri];
+			let keyId;
+			keyId = getKeyIdFromWidevineKey(levelKeys);
 			if (!keyId) {
-				const val = Object.keys(keyUriToKeyIdMap).length % Number.MAX_SAFE_INTEGER;
-				keyId = new Uint8Array(16);
-				new DataView(keyId.buffer, 12, 4).setUint32(0, val);
-				keyUriToKeyIdMap[this.uri] = keyId;
+				keyId = getKeyIdFromPlayReadyKey(levelKeys);
+				if (!keyId) keyId = keyUriToKeyIdMap[this.uri];
 			}
-			this.keyId = keyId;
+			if (keyId) {
+				this.keyId = keyId;
+				LevelKey.setKeyIdForUri(this.uri, keyId);
+			}
 		}
 		return this;
 	}
 };
+function getKeyIdFromWidevineKey(levelKeys) {
+	const widevineKey = levelKeys == null ? void 0 : levelKeys[KeySystemFormats.WIDEVINE];
+	if (widevineKey) return widevineKey.keyId;
+	return null;
+}
+function getKeyIdFromPlayReadyKey(levelKeys) {
+	const playReadyKey = levelKeys == null ? void 0 : levelKeys[KeySystemFormats.PLAYREADY];
+	if (playReadyKey) {
+		const playReadyKeyBytes = convertDataUriToArrayBytes(playReadyKey.uri);
+		if (playReadyKeyBytes) return parsePlayReadyWRM(playReadyKeyBytes);
+	}
+	return null;
+}
 function createInitializationVector(segmentNumber) {
 	const uint8View = new Uint8Array(16);
 	for (let i = 12; i < 16; i++) uint8View[i] = segmentNumber >> 8 * (15 - i) & 255;
@@ -5855,6 +6022,10 @@ var M3U8Parser = class M3U8Parser {
 		};
 		const levelsWithKnownCodecs = [];
 		MASTER_PLAYLIST_REGEX.lastIndex = 0;
+		if (!string.startsWith("#EXTM3U")) {
+			parsed.playlistParsingError = new Error("no EXTM3U delimiter");
+			return parsed;
+		}
 		let result;
 		while ((result = MASTER_PLAYLIST_REGEX.exec(string)) != null) if (result[1]) {
 			var _level$unknownCodecs;
@@ -6007,7 +6178,7 @@ var M3U8Parser = class M3U8Parser {
 				createNextFrag = false;
 				frag = new Fragment(type, base);
 				frag.playlistOffset = totalduration;
-				frag.start = totalduration;
+				frag.setStart(totalduration);
 				frag.sn = currentSN;
 				frag.cc = discontinuityCounter;
 				if (currentBitrate) frag.bitrate = currentBitrate;
@@ -6037,7 +6208,7 @@ var M3U8Parser = class M3U8Parser {
 			} else if (result[3]) {
 				if (isFiniteNumber(frag.duration)) {
 					frag.playlistOffset = totalduration;
-					frag.start = totalduration;
+					frag.setStart(totalduration);
 					if (levelkeys) setFragLevelKeys(frag, levelkeys, level);
 					frag.sn = currentSN;
 					frag.level = id;
@@ -6158,7 +6329,7 @@ var M3U8Parser = class M3U8Parser {
 								if (currentKey) levelkeys = _extends({}, levelkeys);
 								levelkeys[levelKey.keyFormat] = levelKey;
 							}
-						} else logger.warn(`[Keys] Ignoring invalid EXT-X-KEY tag: "${value1}"`);
+						} else logger.warn(`[Keys] Ignoring unsupported EXT-X-KEY tag: "${value1}"`);
 						break;
 					}
 					case "START":
@@ -6231,7 +6402,7 @@ var M3U8Parser = class M3U8Parser {
 			level.fragmentHint = frag;
 			if (levelkeys) setFragLevelKeys(frag, levelkeys, level);
 		}
-		if (!level.targetduration) level.playlistParsingError = new Error(`#EXT-X-TARGETDURATION is required`);
+		if (!level.targetduration) level.playlistParsingError = new Error(`Missing Target Duration`);
 		const fragmentLength = fragments.length;
 		const firstFragment = fragments[0];
 		const lastFragment = fragments[fragmentLength - 1];
@@ -6241,14 +6412,10 @@ var M3U8Parser = class M3U8Parser {
 			const lastSn = lastFragment.sn;
 			level.endSN = lastSn !== "initSegment" ? lastSn : 0;
 			if (!level.live) lastFragment.endList = true;
-			if (firstFragment && level.startCC === void 0) level.startCC = firstFragment.cc;
 			if (firstPdtIndex > 0) {
 				backfillProgramDateTimes(fragments, firstPdtIndex);
 				if (firstFragment) programDateTimes.unshift(firstFragment);
 			}
-		} else {
-			level.endSN = 0;
-			level.startCC = 0;
 		}
 		if (level.fragmentHint) totalduration += level.fragmentHint.duration;
 		level.totalduration = totalduration;
@@ -6258,8 +6425,14 @@ var M3U8Parser = class M3U8Parser {
 	}
 };
 function mapDateRanges(programDateTimes, details) {
-	const programDateTimeCount = programDateTimes.length;
-	if (!programDateTimeCount) return;
+	let programDateTimeCount = programDateTimes.length;
+	if (!programDateTimeCount) {
+		if (details.hasProgramDateTime) {
+			const lastFragment = details.fragments[details.fragments.length - 1];
+			programDateTimes.push(lastFragment);
+			programDateTimeCount++;
+		} else return;
+	}
 	const lastProgramDateTime = programDateTimes[programDateTimeCount - 1];
 	const playlistEnd = details.live ? Infinity : details.totalduration;
 	const dateRangeIds = Object.keys(details.dateRanges);
@@ -6268,6 +6441,8 @@ function mapDateRanges(programDateTimes, details) {
 		const startDateTime = dateRange.startDate.getTime();
 		dateRange.tagAnchor = lastProgramDateTime.ref;
 		for (let j = programDateTimeCount; j--;) {
+			var _programDateTimes$j;
+			if (((_programDateTimes$j = programDateTimes[j]) == null ? void 0 : _programDateTimes$j.sn) < details.startSN) break;
 			const fragIndex = findFragmentWithStartDate(details, startDateTime, programDateTimes, j, playlistEnd);
 			if (fragIndex !== -1) {
 				dateRange.tagAnchor = details.fragments[fragIndex].ref;
@@ -6284,6 +6459,7 @@ function findFragmentWithStartDate(details, startDateTime, programDateTimes, ind
 			var _programDateTimes;
 			if (startDateTime <= pdtStart + ((((_programDateTimes = programDateTimes[index + 1]) == null ? void 0 : _programDateTimes.start) || endTime) - pdtFragment.start) * 1e3) {
 				const startIndex = programDateTimes[index].sn - details.startSN;
+				if (startIndex < 0) return -1;
 				const fragments = details.fragments;
 				if (fragments.length > programDateTimes.length) {
 					const endIndex = (programDateTimes[index + 1] || fragments[fragments.length - 1]).sn - details.startSN;
@@ -6383,7 +6559,7 @@ function updateFromToPTS(fragFrom, fragTo) {
 		else fragTo.setStart(fragFrom.start + fragFrom.duration);
 	} else fragTo.setStart(Math.max(fragFrom.start - fragTo.duration, 0));
 }
-function updateFragPTSDTS(details, frag, startPTS, endPTS, startDTS, endDTS) {
+function updateFragPTSDTS(details, frag, startPTS, endPTS, startDTS, endDTS, logger) {
 	if (endPTS - startPTS <= 0) {
 		logger.warn("Fragment should have a positive duration", frag);
 		endPTS = startPTS + frag.duration;
@@ -6395,14 +6571,15 @@ function updateFragPTSDTS(details, frag, startPTS, endPTS, startDTS, endDTS) {
 	const fragEndPts = frag.endPTS;
 	if (isFiniteNumber(fragStartPts)) {
 		const deltaPTS = Math.abs(fragStartPts - startPTS);
-		if (!isFiniteNumber(frag.deltaPTS)) frag.deltaPTS = deltaPTS;
+		if (details && deltaPTS > details.totalduration) logger.warn(`media timestamps and playlist times differ by ${deltaPTS}s for level ${frag.level} ${details.url}`);
+		else if (!isFiniteNumber(frag.deltaPTS)) frag.deltaPTS = deltaPTS;
 		else frag.deltaPTS = Math.max(deltaPTS, frag.deltaPTS);
 		maxStartPTS = Math.max(startPTS, fragStartPts);
 		startPTS = Math.min(startPTS, fragStartPts);
-		startDTS = Math.min(startDTS, frag.startDTS);
+		startDTS = frag.startDTS !== void 0 ? Math.min(startDTS, frag.startDTS) : startDTS;
 		minEndPTS = Math.min(endPTS, fragEndPts);
 		endPTS = Math.max(endPTS, fragEndPts);
-		endDTS = Math.max(endDTS, frag.endDTS);
+		endDTS = frag.endDTS !== void 0 ? Math.max(endDTS, frag.endDTS) : endDTS;
 	}
 	const drift = startPTS - frag.start;
 	if (frag.start !== 0) frag.setStart(startPTS);
@@ -6425,7 +6602,7 @@ function updateFragPTSDTS(details, frag, startPTS, endPTS, startDTS, endDTS) {
 	details.PTSKnown = details.alignedSliding = true;
 	return drift;
 }
-function mergeDetails(oldDetails, newDetails) {
+function mergeDetails(oldDetails, newDetails, logger) {
 	if (oldDetails === newDetails) return;
 	let currentInitSegment = null;
 	const oldFragments = oldDetails.fragments;
@@ -6476,7 +6653,7 @@ function mergeDetails(oldDetails, newDetails) {
 			for (let i = newDetails.skippedSegments; i--;) newFragments.shift();
 			newDetails.startSN = newFragments[0].sn;
 		} else {
-			if (newDetails.canSkipDateRanges) newDetails.dateRanges = mergeDateRanges(oldDetails.dateRanges, newDetails);
+			if (newDetails.canSkipDateRanges) newDetails.dateRanges = mergeDateRanges(oldDetails.dateRanges, newDetails, logger);
 			const programDateTimes = oldDetails.fragments.filter((frag) => frag.rawProgramDateTime);
 			if (oldDetails.hasProgramDateTime && !newDetails.hasProgramDateTime) {
 				for (let i = 1; i < fragmentsToCheck.length; i++) if (fragmentsToCheck[i].programDateTime === null) assignProgramDateTime(fragmentsToCheck[i], fragmentsToCheck[i - 1], programDateTimes);
@@ -6494,7 +6671,7 @@ function mergeDetails(oldDetails, newDetails) {
 		newPart.elementaryStreams = oldPart.elementaryStreams;
 		newPart.stats = oldPart.stats;
 	});
-	if (PTSFrag) updateFragPTSDTS(newDetails, PTSFrag, PTSFrag.startPTS, PTSFrag.endPTS, PTSFrag.startDTS, PTSFrag.endDTS);
+	if (PTSFrag) updateFragPTSDTS(newDetails, PTSFrag, PTSFrag.startPTS, PTSFrag.endPTS, PTSFrag.startDTS, PTSFrag.endDTS, logger);
 	else adjustSliding(oldDetails, newDetails);
 	if (newFragments.length) newDetails.totalduration = newDetails.edge - newFragments[0].start;
 	newDetails.driftStartTime = oldDetails.driftStartTime;
@@ -6515,14 +6692,15 @@ function mergeDetails(oldDetails, newDetails) {
 	}
 	if (newDetails.requestScheduled === -1) newDetails.requestScheduled = oldDetails.requestScheduled;
 }
-function mergeDateRanges(oldDateRanges, newDetails) {
+function mergeDateRanges(oldDateRanges, newDetails, logger) {
 	const { dateRanges: deltaDateRanges, recentlyRemovedDateranges } = newDetails;
 	const dateRanges = _extends({}, oldDateRanges);
 	if (recentlyRemovedDateranges) recentlyRemovedDateranges.forEach((id) => {
 		delete dateRanges[id];
 	});
 	const mergeCount = Object.keys(dateRanges).length;
-	if (mergeCount) Object.keys(deltaDateRanges).forEach((id) => {
+	if (!mergeCount) return deltaDateRanges;
+	Object.keys(deltaDateRanges).forEach((id) => {
 		const mergedDateRange = dateRanges[id];
 		const dateRange = new DateRange(deltaDateRanges[id].attr, mergedDateRange);
 		if (dateRange.isValid) {
@@ -6535,7 +6713,7 @@ function mergeDateRanges(oldDateRanges, newDetails) {
 function mapPartIntersection(oldParts, newParts, intersectionFn) {
 	if (oldParts && newParts) {
 		let delta = 0;
-		for (let i = 0, len = oldParts.length; i <= len; i++) {
+		for (let i = 0, len = oldParts.length; i < len; i++) {
 			const oldPart = oldParts[i];
 			const newPart = newParts[i + delta];
 			if (oldPart && newPart && oldPart.index === newPart.index && oldPart.fragment.sn === newPart.fragment.sn) intersectionFn(oldPart, newPart);
@@ -6544,19 +6722,22 @@ function mapPartIntersection(oldParts, newParts, intersectionFn) {
 	}
 }
 function mapFragmentIntersection(oldDetails, newDetails, intersectionFn) {
+	var _oldDetails$fragmentH;
 	const skippedSegments = newDetails.skippedSegments;
 	const start = Math.max(oldDetails.startSN, newDetails.startSN) - newDetails.startSN;
 	const end = (oldDetails.fragmentHint ? 1 : 0) + (skippedSegments ? newDetails.endSN : Math.min(oldDetails.endSN, newDetails.endSN)) - newDetails.startSN;
 	const delta = newDetails.startSN - oldDetails.startSN;
 	const newFrags = newDetails.fragmentHint ? newDetails.fragments.concat(newDetails.fragmentHint) : newDetails.fragments;
-	const oldFrags = oldDetails.fragmentHint ? oldDetails.fragments.concat(oldDetails.fragmentHint) : oldDetails.fragments;
+	const oldFrags = (_oldDetails$fragmentH = oldDetails.fragmentHint) != null && _oldDetails$fragmentH.duration ? oldDetails.fragments.concat(oldDetails.fragmentHint) : oldDetails.fragments;
 	for (let i = start; i <= end; i++) {
 		const oldFrag = oldFrags[delta + i];
 		let newFrag = newFrags[i];
 		if (skippedSegments && !newFrag && oldFrag) newFrag = newDetails.fragments[i] = oldFrag;
 		if (oldFrag && newFrag) {
 			intersectionFn(oldFrag, newFrag, i, newFrags);
-			if (oldFrag.url && oldFrag.url !== newFrag.url) {
+			const uriBefore = oldFrag.relurl;
+			const uriAfter = newFrag.relurl;
+			if (uriBefore && notEqualAfterStrippingQueries(uriBefore, uriAfter)) {
 				newDetails.playlistParsingError = getSequenceError(`media sequence mismatch ${newFrag.sn}:`, oldDetails, newDetails, oldFrag, newFrag);
 				return;
 			} else if (oldFrag.cc !== newFrag.cc) {
@@ -6633,6 +6814,13 @@ function reassignFragmentLevelIndexes(levels) {
 		});
 	});
 }
+function notEqualAfterStrippingQueries(uriBefore, uriAfter) {
+	if (uriBefore !== uriAfter && uriAfter) return stripQuery(uriBefore) !== stripQuery(uriAfter);
+	return false;
+}
+function stripQuery(uri) {
+	return uri.replace(/\?[^?]*$/, "");
+}
 function findFirstFragWithCC(fragments, cc) {
 	for (let i = 0, len = fragments.length; i < len; i++) {
 		var _fragments$i;
@@ -6647,11 +6835,10 @@ function shouldAlignOnDiscontinuities(refDetails, details) {
 	return false;
 }
 function adjustFragmentStart(frag, sliding) {
-	if (frag) {
-		const start = frag.start + sliding;
-		frag.start = frag.startPTS = start;
-		frag.endPTS = start + frag.duration;
-	}
+	const start = frag.start + sliding;
+	frag.startPTS = start;
+	frag.setStart(start);
+	frag.endPTS = start + frag.duration;
 }
 function adjustSlidingStart(sliding, details) {
 	const fragments = details.fragments;
@@ -6662,8 +6849,8 @@ function adjustSlidingStart(sliding, details) {
 function alignStream(switchDetails, details) {
 	if (!switchDetails) return;
 	alignDiscontinuities(details, switchDetails);
-	if (!details.alignedSliding && switchDetails) alignMediaPlaylistByPDT(details, switchDetails);
-	if (!details.alignedSliding && switchDetails && !details.skippedSegments) adjustSliding(switchDetails, details, false);
+	if (!details.alignedSliding) alignMediaPlaylistByPDT(details, switchDetails);
+	if (!details.alignedSliding && !details.skippedSegments) adjustSliding(switchDetails, details, false);
 }
 function alignDiscontinuities(details, refDetails) {
 	if (!shouldAlignOnDiscontinuities(refDetails, details)) return;
@@ -6694,6 +6881,13 @@ function alignMediaPlaylistByPDT(details, refDetails) {
 	const targetPDT = frag.programDateTime;
 	if (!refPDT || !targetPDT) return;
 	adjustSlidingStart((targetPDT - refPDT) / 1e3 - (frag.start - refFrag.start), details);
+}
+function addEventListener(el, type, listener) {
+	removeEventListener(el, type, listener);
+	el.addEventListener(type, listener);
+}
+function removeEventListener(el, type, listener) {
+	el.removeEventListener(type, listener);
 }
 var TimeRanges = { toString: function(r) {
 	let log = "";
@@ -6784,7 +6978,7 @@ var BaseStreamController = class extends TaskLoop {
 				this.nextLoadPosition = currentTime;
 				if (noFowardBuffer) this.startPosition = currentTime;
 			}
-			this.tickImmediate();
+			if (noFowardBuffer && this.state === State.IDLE) this.tickImmediate();
 		};
 		this.onMediaEnded = () => {
 			this.log(`setting startPosition to 0 because media ended`);
@@ -6874,10 +7068,7 @@ var BaseStreamController = class extends TaskLoop {
 		return this.fragmentTracker.isEndListAppended(playlistType);
 	}
 	getLevelDetails() {
-		if (this.levels && this.levelLastLoaded !== null) {
-			var _this$levelLastLoaded;
-			return (_this$levelLastLoaded = this.levelLastLoaded) == null ? void 0 : _this$levelLastLoaded.details;
-		}
+		if (this.levels && this.levelLastLoaded !== null) return this.levelLastLoaded.details;
 	}
 	get timelineOffset() {
 		const configuredTimelineOffset = this.config.timelineOffset;
@@ -6889,10 +7080,8 @@ var BaseStreamController = class extends TaskLoop {
 	}
 	onMediaAttached(event, data) {
 		const media = this.media = this.mediaBuffer = data.media;
-		media.removeEventListener("seeking", this.onMediaSeeking);
-		media.removeEventListener("ended", this.onMediaEnded);
-		media.addEventListener("seeking", this.onMediaSeeking);
-		media.addEventListener("ended", this.onMediaEnded);
+		addEventListener(media, "seeking", this.onMediaSeeking);
+		addEventListener(media, "ended", this.onMediaEnded);
 		const config = this.config;
 		if (this.levels && config.autoStartLoad && this.state === State.STOPPED) this.startLoad(config.startPosition);
 	}
@@ -6904,8 +7093,8 @@ var BaseStreamController = class extends TaskLoop {
 			this.log("MSE detaching and video ended, reset startPosition");
 			this.startPosition = this.lastCurrentTime = 0;
 		}
-		media.removeEventListener("seeking", this.onMediaSeeking);
-		media.removeEventListener("ended", this.onMediaEnded);
+		removeEventListener(media, "seeking", this.onMediaSeeking);
+		removeEventListener(media, "ended", this.onMediaEnded);
 		if (this.keyLoader && !transferringMedia) this.keyLoader.detach();
 		this.media = this.mediaBuffer = null;
 		this.loopSn = void 0;
@@ -7079,6 +7268,26 @@ var BaseStreamController = class extends TaskLoop {
 		stats.parsing.end = stats.buffering.end = self.performance.now();
 		this.tick();
 	}
+	unhandledEncryptionError(initSegment, frag) {
+		var _tracks$audio, _tracks$video;
+		const tracks = initSegment.tracks;
+		if (tracks && !frag.encrypted && ((_tracks$audio = tracks.audio) != null && _tracks$audio.encrypted || (_tracks$video = tracks.video) != null && _tracks$video.encrypted) && (!this.config.emeEnabled || !this.keyLoader.emeController)) {
+			const media = this.media;
+			const error = new Error(`Encrypted track with no key in ${this.fragInfo(frag)} (media ${media ? "attached mediaKeys: " + media.mediaKeys : "detached"})`);
+			this.warn(error.message);
+			if (!media || media.mediaKeys) return false;
+			this.hls.trigger(Events.ERROR, {
+				type: ErrorTypes.KEY_SYSTEM_ERROR,
+				details: ErrorDetails.KEY_SYSTEM_NO_KEYS,
+				fatal: false,
+				error,
+				frag
+			});
+			this.resetTransmuxer();
+			return true;
+		}
+		return false;
+	}
 	fragContextChanged(frag) {
 		const { fragCurrent } = this;
 		return !frag || !fragCurrent || frag.sn !== fragCurrent.sn || frag.level !== fragCurrent.level;
@@ -7112,16 +7321,12 @@ var BaseStreamController = class extends TaskLoop {
 		transmuxer.flush(chunkMeta);
 	}
 	_handleFragmentLoadProgress(frag) {}
-	_doFragLoad(frag, level, targetBufferTime = null, progressCallback) {
+	loadKeyFor(frag, details) {
 		var _frag$decryptdata;
-		this.fragCurrent = frag;
-		const details = level == null ? void 0 : level.details;
-		if (!this.levels || !details) throw new Error(`frag load aborted, missing level${details ? "" : " detail"}s`);
 		let keyLoadingPromise = null;
 		if (frag.encrypted && !((_frag$decryptdata = frag.decryptdata) != null && _frag$decryptdata.key)) {
 			this.log(`Loading key for ${frag.sn} of [${details.startSN}-${details.endSN}], ${this.playlistLabel()} ${frag.level}`);
 			this.state = State.KEY_LOADING;
-			this.fragCurrent = frag;
 			keyLoadingPromise = this.keyLoader.load(frag).then((keyLoadedData) => {
 				if (!this.fragContextChanged(keyLoadedData.frag)) {
 					this.hls.trigger(Events.KEY_LOADED, keyLoadedData);
@@ -7130,11 +7335,16 @@ var BaseStreamController = class extends TaskLoop {
 				}
 			});
 			this.hls.trigger(Events.KEY_LOADING, { frag });
-			if (this.fragCurrent === null) keyLoadingPromise = Promise.reject(new Error(`frag load aborted, context changed in KEY_LOADING`));
 		} else if (!frag.encrypted) {
 			keyLoadingPromise = this.keyLoader.loadClear(frag, details.encryptedFragments, this.startFragRequested);
 			if (keyLoadingPromise) this.log(`[eme] blocking frag load until media-keys acquired`);
 		}
+		return keyLoadingPromise;
+	}
+	_doFragLoad(frag, level, targetBufferTime = null, progressCallback) {
+		this.fragCurrent = frag;
+		const details = level.details;
+		if (!this.levels || !details) throw new Error(`frag load aborted, missing level${details ? "" : " detail"}s`);
 		const fragPrevious = this.fragPrevious;
 		if (isMediaFragment(frag) && (!fragPrevious || frag.sn !== fragPrevious.sn)) {
 			const shouldLoadParts = this.shouldLoadParts(level.details, frag.end);
@@ -7147,16 +7357,18 @@ var BaseStreamController = class extends TaskLoop {
 		if (this.loadingParts && isMediaFragment(frag)) {
 			const partList = details.partList;
 			if (partList && progressCallback) {
-				if (targetBufferTime > frag.end && details.fragmentHint) frag = details.fragmentHint;
+				if (targetBufferTime > details.fragmentEnd && details.fragmentHint) frag = details.fragmentHint;
 				const partIndex = this.getNextPart(partList, frag, targetBufferTime);
 				if (partIndex > -1) {
 					const part = partList[partIndex];
 					frag = this.fragCurrent = part.fragment;
+					const _keyLoadingPromise = this.loadKeyFor(frag, details);
+					if (this.fragContextChanged(frag)) return Promise.resolve(null);
 					this.log(`Loading ${frag.type} sn: ${frag.sn} part: ${part.index} (${partIndex}/${partList.length - 1}) of ${this.fragInfo(frag, false, part)}) cc: ${frag.cc} [${details.startSN}-${details.endSN}], target: ${parseFloat(targetBufferTime.toFixed(3))}`);
 					this.nextLoadPosition = part.start + part.duration;
 					this.state = State.FRAG_LOADING;
 					let _result;
-					if (keyLoadingPromise) _result = keyLoadingPromise.then((keyLoadedData) => {
+					if (_keyLoadingPromise) _result = _keyLoadingPromise.then((keyLoadedData) => {
 						if (!keyLoadedData || this.fragContextChanged(keyLoadedData.frag)) return null;
 						return this.doFragPartsLoad(frag, part, level, progressCallback);
 					}).catch((error) => this.handleFragLoadError(error));
@@ -7172,20 +7384,28 @@ var BaseStreamController = class extends TaskLoop {
 			}
 		}
 		if (isMediaFragment(frag) && this.loadingParts) {
-			this.log(`LL-Part loading OFF after next part miss @${targetBufferTime.toFixed(2)}`);
+			var _details$partList;
+			this.log(`LL-Part loading OFF after next part miss @${targetBufferTime.toFixed(2)} Check buffer at sn: ${frag.sn} loaded parts: ${(_details$partList = details.partList) == null ? void 0 : _details$partList.filter((p) => p.loaded).map((p) => `[${p.start}-${p.end}]`)}`);
 			this.loadingParts = false;
 		} else if (!frag.url) return Promise.resolve(null);
-		this.log(`Loading ${frag.type} sn: ${frag.sn} of ${this.fragInfo(frag, false)}) cc: ${frag.cc} ${details ? "[" + details.startSN + "-" + details.endSN + "]" : ""}, target: ${parseFloat(targetBufferTime.toFixed(3))}`);
+		const keyLoadingPromise = this.loadKeyFor(frag, details);
+		if (this.fragContextChanged(frag)) {
+			var _this$fragCurrent;
+			this.log(`Context changed in KEY_LOADING sn: ${frag.sn} ${frag.relurl} > ${(_this$fragCurrent = this.fragCurrent) == null ? void 0 : _this$fragCurrent.relurl}`);
+			keyLoadingPromise?.catch(() => null);
+			return Promise.resolve(null);
+		}
+		this.log(`Loading ${frag.type} sn: ${frag.sn} of ${this.fragInfo(frag, false)}) cc: ${frag.cc} ${"[" + details.startSN + "-" + details.endSN + "]"}, target: ${parseFloat(targetBufferTime.toFixed(3))}`);
 		if (isFiniteNumber(frag.sn) && !this.bitrateTest) this.nextLoadPosition = frag.start + frag.duration;
 		this.state = State.FRAG_LOADING;
-		const dataOnProgress = this.config.progressive;
+		const dataOnProgress = this.config.progressive && frag.type !== PlaylistLevelType.SUBTITLE;
 		let result;
 		if (dataOnProgress && keyLoadingPromise) result = keyLoadingPromise.then((keyLoadedData) => {
-			if (!keyLoadedData || this.fragContextChanged(keyLoadedData == null ? void 0 : keyLoadedData.frag)) return null;
+			if (!keyLoadedData || this.fragContextChanged(keyLoadedData.frag)) return null;
 			return this.fragmentLoader.load(frag, progressCallback);
 		}).catch((error) => this.handleFragLoadError(error));
 		else result = Promise.all([this.fragmentLoader.load(frag, dataOnProgress ? progressCallback : void 0), keyLoadingPromise]).then(([fragLoadedData]) => {
-			if (!dataOnProgress && fragLoadedData && progressCallback) progressCallback(fragLoadedData);
+			if (!dataOnProgress && progressCallback) progressCallback(fragLoadedData);
 			return fragLoadedData;
 		}).catch((error) => this.handleFragLoadError(error));
 		this.hls.trigger(Events.FRAG_LOADING, {
@@ -7220,8 +7440,12 @@ var BaseStreamController = class extends TaskLoop {
 	handleFragLoadError(error) {
 		if ("data" in error) {
 			const data = error.data;
-			if (error.data && data.details === ErrorDetails.INTERNAL_ABORTED) this.handleFragLoadAborted(data.frag, data.part);
-			else this.hls.trigger(Events.ERROR, data);
+			if (data.frag && data.details === ErrorDetails.INTERNAL_ABORTED) this.handleFragLoadAborted(data.frag, data.part);
+			else if (data.frag && data.type === ErrorTypes.KEY_SYSTEM_ERROR) {
+				data.frag.abortRequests();
+				this.resetStartWhenNotLoaded();
+				this.resetFragmentLoading(data.frag);
+			} else this.hls.trigger(Events.ERROR, data);
 		} else this.hls.trigger(Events.ERROR, {
 			type: ErrorTypes.OTHER_ERROR,
 			details: ErrorDetails.INTERNAL_EXCEPTION,
@@ -7252,9 +7476,10 @@ var BaseStreamController = class extends TaskLoop {
 	shouldLoadParts(details, bufferEnd) {
 		if (this.config.lowLatencyMode) {
 			if (!details) return this.loadingParts;
-			if (details != null && details.partList) {
+			if (details.partList) {
 				var _details$fragmentHint;
 				const firstPart = details.partList[0];
+				if (firstPart.fragment.type === PlaylistLevelType.SUBTITLE) return false;
 				if (bufferEnd >= firstPart.end + (((_details$fragmentHint = details.fragmentHint) == null ? void 0 : _details$fragmentHint.duration) || 0)) {
 					var _this$media;
 					if ((this.hls.hasEnoughToStart ? ((_this$media = this.media) == null ? void 0 : _this$media.currentTime) || this.lastCurrentTime : this.getLoadPosition()) > firstPart.start - firstPart.fragment.duration) return true;
@@ -7283,12 +7508,11 @@ var BaseStreamController = class extends TaskLoop {
 		};
 	}
 	bufferFragmentData(data, frag, part, chunkMeta, noBacktracking) {
-		var _buffer;
-		if (!data || this.state !== State.PARSING) return;
+		if (this.state !== State.PARSING) return;
 		const { data1, data2 } = data;
 		let buffer = data1;
-		if (data1 && data2) buffer = appendUint8Array(data1, data2);
-		if (!((_buffer = buffer) != null && _buffer.length)) return;
+		if (data2) buffer = appendUint8Array(data1, data2);
+		if (!buffer.length) return;
 		const offsetTimestamp = this.initPTS[frag.cc];
 		const offset = offsetTimestamp ? -offsetTimestamp.baseTime / offsetTimestamp.timescale : void 0;
 		const segment = {
@@ -7345,6 +7569,19 @@ var BaseStreamController = class extends TaskLoop {
 		else maxBufLen = config.maxBufferLength;
 		return Math.min(maxBufLen, config.maxMaxBufferLength);
 	}
+	exceedsMaxBuffer(bufferInfo, maxBufLen, selected) {
+		const nextStart = bufferInfo.nextStart;
+		if (nextStart && selected.start > nextStart) {
+			const bufferedRanges = bufferInfo.buffered;
+			if (bufferedRanges) {
+				let fullBufferLength = bufferInfo.len;
+				const bufferedIndex = bufferInfo.bufferedIndex;
+				for (let i = bufferedRanges.length - 1; i > bufferedIndex; i--) if (bufferedRanges[i].start < selected.start) fullBufferLength += bufferedRanges[i].end - bufferedRanges[i].start;
+				return fullBufferLength >= maxBufLen;
+			}
+		}
+		return false;
+	}
 	reduceMaxBufferLength(threshold, fragDuration) {
 		const config = this.config;
 		const minLength = Math.max(Math.min(threshold - fragDuration, config.maxBufferLength), fragDuration);
@@ -7357,8 +7594,7 @@ var BaseStreamController = class extends TaskLoop {
 		return false;
 	}
 	getAppendedFrag(position, playlistType = PlaylistLevelType.MAIN) {
-		var _this$fragmentTracker;
-		const fragOrPart = (_this$fragmentTracker = this.fragmentTracker) == null ? void 0 : _this$fragmentTracker.getAppendedFrag(position, playlistType);
+		const fragOrPart = this.fragmentTracker ? this.fragmentTracker.getAppendedFrag(position, playlistType) : null;
 		if (fragOrPart && "fragment" in fragOrPart) return fragOrPart.fragment;
 		return fragOrPart;
 	}
@@ -7367,7 +7603,7 @@ var BaseStreamController = class extends TaskLoop {
 		const fragLen = fragments.length;
 		if (!fragLen) return null;
 		const { config } = this;
-		const start = fragments[0].start;
+		const playlistStart = levelDetails.fragmentStart;
 		const canLoadParts = config.lowLatencyMode && !!levelDetails.partList;
 		let frag = null;
 		if (levelDetails.live) {
@@ -7376,20 +7612,43 @@ var BaseStreamController = class extends TaskLoop {
 				this.warn(`Not enough fragments to start playback (have: ${fragLen}, need: ${initialLiveManifestSize})`);
 				return null;
 			}
-			if (!levelDetails.PTSKnown && !this.startFragRequested && this.startPosition === -1 || pos < start) {
+			if (!levelDetails.PTSKnown && !this.startFragRequested && this.startPosition === -1 || pos < playlistStart) {
 				var _frag;
 				if (canLoadParts && !this.loadingParts) {
 					this.log(`LL-Part loading ON for initial live fragment`);
 					this.loadingParts = true;
 				}
 				frag = this.getInitialLiveFragment(levelDetails);
+				const configValue = this.config.startPosition;
 				const mainStart = this.hls.startPosition;
 				const liveSyncPosition = this.hls.liveSyncPosition;
-				const startPosition = frag ? (mainStart !== -1 && mainStart >= start ? mainStart : liveSyncPosition) || frag.start : pos;
-				this.log(`Setting startPosition to ${startPosition} to match start frag at live edge. mainStart: ${mainStart} liveSyncPosition: ${liveSyncPosition} frag.start: ${(_frag = frag) == null ? void 0 : _frag.start}`);
-				this.startPosition = this.nextLoadPosition = startPosition;
+				const fragStart = ((_frag = frag) == null ? void 0 : _frag.start) || 0;
+				let startPosition;
+				let reason;
+				if (mainStart !== -1 && mainStart >= playlistStart) {
+					startPosition = mainStart;
+					reason = mainStart === configValue ? "config" : "next load start";
+				} else if (liveSyncPosition !== null) {
+					startPosition = liveSyncPosition;
+					reason = "live edge";
+				} else {
+					startPosition = pos;
+					reason = "buffer pos";
+				}
+				if (startPosition < fragStart) {
+					startPosition = fragStart;
+					reason = "live frag start";
+				}
+				if (startPosition < playlistStart) {
+					startPosition = playlistStart;
+					reason = "playlist start";
+				}
+				if (this.startPosition != startPosition || this.nextLoadPosition != startPosition) {
+					this.log(`Setting startPosition to ${startPosition.toFixed(3)} ${mainStart === -1 ? "" : `(from ${configValue}) `}based on ${reason}. live edge: ${liveSyncPosition} live frag start: ${fragStart.toFixed(3)} playlist start: ${playlistStart.toFixed(3)} buffer pos: ${pos}`);
+					this.startPosition = this.nextLoadPosition = startPosition;
+				}
 			}
-		} else if (pos <= start) frag = fragments[0];
+		} else if (pos <= playlistStart) frag = fragments[0];
 		if (!frag) {
 			const end = this.loadingParts ? levelDetails.partEnd : levelDetails.fragmentEnd;
 			frag = this.getFragmentAtPosition(pos, end, levelDetails);
@@ -7402,8 +7661,9 @@ var BaseStreamController = class extends TaskLoop {
 		return this.mapToInitFragWhenRequired(programFrag);
 	}
 	isLoopLoading(frag, targetBufferTime) {
+		if (this.nextLoadPosition <= targetBufferTime) return false;
 		const trackerState = this.fragmentTracker.getState(frag);
-		return (trackerState === FragmentState.OK || trackerState === FragmentState.PARTIAL && !!frag.gap) && this.nextLoadPosition > targetBufferTime;
+		return trackerState === FragmentState.OK || trackerState === FragmentState.PARTIAL && !!frag.gap;
 	}
 	getNextFragmentLoopLoading(frag, levelDetails, bufferInfo, playlistType, maxBufLen) {
 		let nextFragment = null;
@@ -7425,15 +7685,15 @@ var BaseStreamController = class extends TaskLoop {
 		return nextFragment;
 	}
 	get primaryPrefetch() {
-		if (interstitialsEnabled(this.hls.config)) {
-			var _this$hls$interstitia, _this$hls$interstitia2;
-			if ((_this$hls$interstitia = this.hls.interstitialsManager) == null ? void 0 : (_this$hls$interstitia2 = _this$hls$interstitia.playingItem) == null ? void 0 : _this$hls$interstitia2.event) return true;
+		if (interstitialsEnabled(this.config)) {
+			var _this$hls$interstitia;
+			if ((_this$hls$interstitia = this.hls.interstitialsManager) == null || (_this$hls$interstitia = _this$hls$interstitia.playingItem) == null ? void 0 : _this$hls$interstitia.event) return true;
 		}
 		return false;
 	}
 	filterReplacedPrimary(frag, details) {
 		if (!frag) return frag;
-		if (interstitialsEnabled(this.hls.config) && frag.type !== PlaylistLevelType.SUBTITLE) {
+		if (interstitialsEnabled(this.config) && frag.type !== PlaylistLevelType.SUBTITLE) {
 			const interstitials = this.hls.interstitialsManager;
 			const bufferingItem = interstitials == null ? void 0 : interstitials.bufferingItem;
 			if (bufferingItem) {
@@ -7456,7 +7716,7 @@ var BaseStreamController = class extends TaskLoop {
 		return frag;
 	}
 	mapToInitFragWhenRequired(frag) {
-		if (frag != null && frag.initSegment && !(frag != null && frag.initSegment.data) && !this.bitrateTest) return frag.initSegment;
+		if (frag != null && frag.initSegment && !frag.initSegment.data && !this.bitrateTest) return frag.initSegment;
 		return frag;
 	}
 	getNextPart(partList, frag, targetBufferTime) {
@@ -7469,14 +7729,22 @@ var BaseStreamController = class extends TaskLoop {
 			if (nextPart > -1 && targetBufferTime < part.start) break;
 			const loaded = part.loaded;
 			if (loaded) nextPart = -1;
-			else if ((contiguous || part.independent || independentAttrOmitted) && part.fragment === frag) nextPart = i;
+			else if (contiguous || (part.independent || independentAttrOmitted) && part.fragment === frag) {
+				if (part.fragment !== frag) this.warn(`Need buffer at ${targetBufferTime} but next unloaded part starts at ${part.start}`);
+				nextPart = i;
+			}
 			contiguous = loaded;
 		}
 		return nextPart;
 	}
 	loadedEndOfParts(partList, targetBufferTime) {
-		const lastPart = partList[partList.length - 1];
-		return lastPart && targetBufferTime > lastPart.start && lastPart.loaded;
+		let part;
+		for (let i = partList.length; i--;) {
+			part = partList[i];
+			if (!part.loaded) return false;
+			if (targetBufferTime > part.start) return true;
+		}
+		return false;
 	}
 	getInitialLiveFragment(levelDetails) {
 		const fragments = levelDetails.fragments;
@@ -7484,8 +7752,8 @@ var BaseStreamController = class extends TaskLoop {
 		let frag = null;
 		if (fragPrevious) {
 			if (levelDetails.hasProgramDateTime) {
-				this.log(`Live playlist, switching playlist, load frag with same PDT: ${fragPrevious.programDateTime}`);
 				frag = findFragmentByPDT(fragments, fragPrevious.endProgramDateTime, this.config.maxFragLookUpTolerance);
+				if (frag) this.log(`Live playlist, switching playlist, load frag with same PDT: ${fragPrevious.programDateTime}`);
 			}
 			if (!frag) {
 				const targetSN = fragPrevious.sn + 1;
@@ -7515,7 +7783,7 @@ var BaseStreamController = class extends TaskLoop {
 		const { maxFragLookUpTolerance } = config;
 		const partList = levelDetails.partList;
 		const loadingParts = !!(this.loadingParts && partList != null && partList.length && fragmentHint);
-		if (loadingParts && fragmentHint && !this.bitrateTest && partList[partList.length - 1].fragment.sn === fragmentHint.sn) {
+		if (loadingParts && !this.bitrateTest && partList[partList.length - 1].fragment.sn === fragmentHint.sn) {
 			fragments = fragments.concat(fragmentHint);
 			endSN = fragmentHint.sn;
 		}
@@ -7529,8 +7797,8 @@ var BaseStreamController = class extends TaskLoop {
 			const curSNIdx = frag.sn - levelDetails.startSN;
 			const fragState = this.fragmentTracker.getState(frag);
 			if (fragState === FragmentState.OK || fragState === FragmentState.PARTIAL && frag.gap) fragPrevious = frag;
-			if (fragPrevious && frag.sn === fragPrevious.sn && (!loadingParts || partList[0].fragment.sn > frag.sn || !levelDetails.live && !loadingParts)) {
-				if (fragPrevious && frag.level === fragPrevious.level) {
+			if (fragPrevious && frag.sn === fragPrevious.sn && (!loadingParts || partList[0].fragment.sn > frag.sn || !levelDetails.live)) {
+				if (frag.level === fragPrevious.level) {
 					const nextFrag = fragments[curSNIdx + 1];
 					if (frag.sn < endSN && this.fragmentTracker.getState(nextFrag) !== FragmentState.OK) frag = nextFrag;
 					else frag = null;
@@ -7602,6 +7870,7 @@ var BaseStreamController = class extends TaskLoop {
 		if (!this.fragCurrent || !this.fragContextChanged(frag) && this.state !== State.FRAG_LOADING_WAITING_RETRY) this.state = State.IDLE;
 	}
 	onFragmentOrKeyLoadError(filterType, data) {
+		var _this$hls$latestLevel;
 		if (data.chunkMeta && !data.frag) {
 			const context = this.getCurrentContext(data.chunkMeta);
 			if (context) data.frag = context.frag;
@@ -7609,29 +7878,42 @@ var BaseStreamController = class extends TaskLoop {
 		const frag = data.frag;
 		if (!frag || frag.type !== filterType || !this.levels) return;
 		if (this.fragContextChanged(frag)) {
-			var _this$fragCurrent;
-			this.warn(`Frag load error must match current frag to retry ${frag.url} > ${(_this$fragCurrent = this.fragCurrent) == null ? void 0 : _this$fragCurrent.url}`);
+			var _this$fragCurrent2;
+			this.warn(`Frag load error must match current frag to retry ${frag.url} > ${(_this$fragCurrent2 = this.fragCurrent) == null ? void 0 : _this$fragCurrent2.url}`);
 			return;
 		}
 		const gapTagEncountered = data.details === ErrorDetails.FRAG_GAP;
 		if (gapTagEncountered) this.fragmentTracker.fragBuffered(frag, true);
 		const errorAction = data.errorAction;
-		const { action, flags, retryCount = 0, retryConfig } = errorAction || {};
-		const couldRetry = !!errorAction && !!retryConfig;
+		if (!errorAction) {
+			this.state = State.ERROR;
+			return;
+		}
+		const { action, flags, retryCount = 0, retryConfig } = errorAction;
+		const couldRetry = !!retryConfig;
 		const retry = couldRetry && action === NetworkErrorAction.RetryRequest;
 		const noAlternate = couldRetry && !errorAction.resolved && flags === ErrorActionFlags.MoveAllAlternatesMatchingHost;
-		if (!retry && noAlternate && isMediaFragment(frag) && !frag.endList) {
+		const live = (_this$hls$latestLevel = this.hls.latestLevelDetails) == null ? void 0 : _this$hls$latestLevel.live;
+		if (!retry && noAlternate && isMediaFragment(frag) && !frag.endList && live && !isUnusableKeyError(data)) {
 			this.resetFragmentErrors(filterType);
 			this.treatAsGap(frag);
 			errorAction.resolved = true;
 		} else if ((retry || noAlternate) && retryCount < retryConfig.maxNumRetry) {
-			this.resetStartWhenNotLoaded(this.levelLastLoaded);
+			var _data$response;
+			const offlineStatus = offlineHttpStatus((_data$response = data.response) == null ? void 0 : _data$response.code);
 			const delay = getRetryDelay(retryConfig, retryCount);
-			this.warn(`Fragment ${frag.sn} of ${filterType} ${frag.level} errored with ${data.details}, retrying loading ${retryCount + 1}/${retryConfig.maxNumRetry} in ${delay}ms`);
-			errorAction.resolved = true;
+			this.resetStartWhenNotLoaded();
 			this.retryDate = self.performance.now() + delay;
 			this.state = State.FRAG_LOADING_WAITING_RETRY;
-		} else if (retryConfig && errorAction) {
+			errorAction.resolved = true;
+			if (offlineStatus) {
+				this.log(`Waiting for connection (offline)`);
+				this.retryDate = Infinity;
+				data.reason = "offline";
+				return;
+			}
+			this.warn(`Fragment ${frag.sn} of ${filterType} ${frag.level} errored with ${data.details}, retrying loading ${retryCount + 1}/${retryConfig.maxNumRetry} in ${delay}ms`);
+		} else if (retryConfig) {
 			this.resetFragmentErrors(filterType);
 			if (retryCount < retryConfig.maxNumRetry) {
 				if (!gapTagEncountered && action !== NetworkErrorAction.RemoveAlternatePermanently) errorAction.resolved = true;
@@ -7643,6 +7925,16 @@ var BaseStreamController = class extends TaskLoop {
 		else this.state = State.ERROR;
 		this.tickImmediate();
 	}
+	checkRetryDate() {
+		const now = self.performance.now();
+		const retryDate = this.retryDate;
+		const waitingForConnection = retryDate === Infinity;
+		if (!retryDate || now >= retryDate || waitingForConnection && !offlineHttpStatus(0)) {
+			if (waitingForConnection) this.log(`Connection restored (online)`);
+			this.resetStartWhenNotLoaded();
+			this.state = State.IDLE;
+		}
+	}
 	reduceLengthAndFlushBuffer(data) {
 		if (this.state === State.PARSING || this.state === State.PARSED) {
 			const frag = data.frag;
@@ -7651,7 +7943,7 @@ var BaseStreamController = class extends TaskLoop {
 			const buffered = bufferedInfo && bufferedInfo.len > .5;
 			if (buffered) this.reduceMaxBufferLength(bufferedInfo.len, (frag == null ? void 0 : frag.duration) || 10);
 			const flushBuffer = !buffered;
-			if (flushBuffer) this.warn(`Buffer full error while media.currentTime is not buffered, flush ${playlistType} buffer`);
+			if (flushBuffer) this.warn(`Buffer full error while media.currentTime (${this.getLoadPosition()}) is not buffered, flush ${playlistType} buffer`);
 			if (frag) {
 				this.fragmentTracker.removeFragment(frag);
 				this.nextLoadPosition = frag.start;
@@ -7678,9 +7970,10 @@ var BaseStreamController = class extends TaskLoop {
 		this.fragPrevious = null;
 		if (this.state !== State.STOPPED) this.state = State.IDLE;
 	}
-	resetStartWhenNotLoaded(level) {
+	resetStartWhenNotLoaded() {
 		if (!this.hls.hasEnoughToStart) {
 			this.startFragRequested = false;
+			const level = this.levelLastLoaded;
 			const details = level ? level.details : null;
 			if (details != null && details.live) {
 				this.log(`resetting startPosition for live start`);
@@ -7691,9 +7984,9 @@ var BaseStreamController = class extends TaskLoop {
 		}
 	}
 	resetWhenMissingContext(chunkMeta) {
-		this.warn(`The loading context changed while buffering fragment ${chunkMeta.sn} of ${this.playlistLabel()} ${chunkMeta.level}. This chunk will not be buffered.`);
+		this.log(`Loading context changed while buffering sn ${chunkMeta.sn} of ${this.playlistLabel()} ${chunkMeta.level === -1 ? "<removed>" : chunkMeta.level}. This chunk will not be buffered.`);
 		this.removeUnbufferedFrags();
-		this.resetStartWhenNotLoaded(this.levelLastLoaded);
+		this.resetStartWhenNotLoaded();
 		this.resetLoadingState();
 	}
 	removeUnbufferedFrags(start = 0) {
@@ -7713,7 +8006,7 @@ var BaseStreamController = class extends TaskLoop {
 					this.warn(`Could not parse fragment ${frag.sn} ${type} duration reliably (${parsedDuration})`);
 					return result || false;
 				}
-				const drift = partial ? 0 : updateFragPTSDTS(details, frag, info.startPTS, info.endPTS, info.startDTS, info.endDTS);
+				const drift = partial ? 0 : updateFragPTSDTS(details, frag, info.startPTS, info.endPTS, info.startDTS, info.endDTS, this);
 				this.hls.trigger(Events.LEVEL_PTS_UPDATED, {
 					details,
 					level,
@@ -7728,8 +8021,9 @@ var BaseStreamController = class extends TaskLoop {
 			return result;
 		}, false)) {
 			var _this$transmuxer;
-			if (level.fragmentError === 0) this.treatAsGap(frag, level);
-			if (((_this$transmuxer = this.transmuxer) == null ? void 0 : _this$transmuxer.error) === null) {
+			const mediaNotFound = ((_this$transmuxer = this.transmuxer) == null ? void 0 : _this$transmuxer.error) === null;
+			if (level.fragmentError === 0 || mediaNotFound && (level.fragmentError < 2 || frag.endList)) this.treatAsGap(frag, level);
+			if (mediaNotFound) {
 				const error = new Error(`Found no media in fragment ${frag.sn} of ${this.playlistLabel()} ${frag.level} resetting transmuxer to fallback to playlist timing`);
 				this.warn(error.message);
 				this.hls.trigger(Events.ERROR, {
@@ -7775,7 +8069,7 @@ var BaseStreamController = class extends TaskLoop {
 				this.transmuxer.destroy();
 				this.transmuxer = null;
 			}
-			this.resetStartWhenNotLoaded(this.levelLastLoaded);
+			this.resetStartWhenNotLoaded();
 			this.resetLoadingState();
 		}
 	}
@@ -7963,7 +8257,7 @@ function requireEventemitter3() {
 	return eventemitter3.exports;
 }
 var EventEmitter = getDefaultExportFromCjs(requireEventemitter3());
-var version = "1.6.7";
+var version = "1.6.19";
 var workerStore = {};
 function hasUMDWorker() {
 	return typeof __HLS_WORKER_BUNDLE__ === "function";
@@ -9116,7 +9410,7 @@ var SampleAesDecrypter = class {
 			const decryptedData = new Uint8Array(decryptedBuffer);
 			curUnit.set(decryptedData, 16);
 			if (!this.decrypter.isSync()) this.decryptAacSamples(samples, sampleIndex + 1, callback);
-		});
+		}).catch(callback);
 	}
 	decryptAacSamples(samples, sampleIndex, callback) {
 		for (;; sampleIndex++) {
@@ -9148,7 +9442,7 @@ var SampleAesDecrypter = class {
 		this.decryptBuffer(encryptedData.buffer).then((decryptedBuffer) => {
 			curUnit.data = this.getAvcDecryptedUnit(decodedData, decryptedBuffer);
 			if (!this.decrypter.isSync()) this.decryptAvcSamples(samples, sampleIndex, unitIndex + 1, callback);
-		});
+		}).catch(callback);
 	}
 	decryptAvcSamples(samples, sampleIndex, unitIndex, callback) {
 		if (samples instanceof Uint8Array) throw new Error("Cannot decrypt samples of type Uint8Array");
@@ -9964,10 +10258,10 @@ var HevcVideoParser = class extends BaseVideoParser {
 			eg.readBoolean();
 			default_display_window_flag = eg.readBoolean();
 			if (default_display_window_flag) {
-				pic_left_offset += eg.readUEG();
-				pic_right_offset += eg.readUEG();
-				pic_top_offset += eg.readUEG();
-				pic_bottom_offset += eg.readUEG();
+				eg.skipUEG();
+				eg.skipUEG();
+				eg.skipUEG();
+				eg.skipUEG();
 			}
 			if (eg.readBoolean()) {
 				fps_den = eg.readBits(32);
@@ -10028,7 +10322,7 @@ var HevcVideoParser = class extends BaseVideoParser {
 			}
 		}
 		let width = pic_width_in_luma_samples, height = pic_height_in_luma_samples;
-		if (conformance_window_flag || default_display_window_flag) {
+		if (conformance_window_flag) {
 			let chroma_scale_w = 1, chroma_scale_h = 1;
 			if (chroma_format_idc === 1) chroma_scale_w = chroma_scale_h = 2;
 			else if (chroma_format_idc == 2) chroma_scale_w = 2;
@@ -10184,6 +10478,7 @@ var TSDemuxer = class TSDemuxer {
 		this._id3Track = TSDemuxer.createTrack("id3");
 		this._txtTrack = TSDemuxer.createTrack("text");
 		this._audioTrack.segmentCodec = "aac";
+		this.videoParser = null;
 		this.aacOverFlow = null;
 		this.remainderData = null;
 		this.audioCodec = audioCodec;
@@ -10246,12 +10541,7 @@ var TSDemuxer = class TSDemuxer {
 				case videoPid:
 					if (stt) {
 						if (videoData && (pes = parsePES(videoData, this.logger))) {
-							if (this.videoParser === null) switch (videoTrack.segmentCodec) {
-								case "avc":
-									this.videoParser = new AvcVideoParser();
-									break;
-								case "hevc": this.videoParser = new HevcVideoParser();
-							}
+							this.readyVideoParser(videoTrack.segmentCodec);
 							if (this.videoParser !== null) this.videoParser.parsePES(videoTrack, textTrack, pes, false);
 						}
 						videoData = {
@@ -10365,12 +10655,7 @@ var TSDemuxer = class TSDemuxer {
 		const id3Data = id3Track.pesData;
 		let pes;
 		if (videoData && (pes = parsePES(videoData, this.logger))) {
-			if (this.videoParser === null) switch (videoTrack.segmentCodec) {
-				case "avc":
-					this.videoParser = new AvcVideoParser();
-					break;
-				case "hevc": this.videoParser = new HevcVideoParser();
-			}
+			this.readyVideoParser(videoTrack.segmentCodec);
 			if (this.videoParser !== null) {
 				this.videoParser.parsePES(videoTrack, textTrack, pes, true);
 				videoTrack.pesData = null;
@@ -10400,6 +10685,12 @@ var TSDemuxer = class TSDemuxer {
 		const demuxResult = this.demux(data, timeOffset, true, !this.config.progressive);
 		const sampleAes = this.sampleAes = new SampleAesDecrypter(this.observer, this.config, keyData);
 		return this.decrypt(demuxResult, sampleAes);
+	}
+	readyVideoParser(codec) {
+		if (this.videoParser === null) {
+			if (codec === "avc") this.videoParser = new AvcVideoParser();
+			else if (codec === "hevc") this.videoParser = new HevcVideoParser();
+		}
 	}
 	decrypt(demuxResult, sampleAes) {
 		return new Promise((resolve) => {
@@ -12085,10 +12376,15 @@ function toMsFromMpegTsClock(baseTime, round = false) {
 function toMpegTsClockFromTimescale(baseTime, srcScale = 1) {
 	return toTimescaleFromBase(baseTime, MPEG_TS_CLOCK_FREQ_HZ, 1 / srcScale);
 }
+function timestampToString(timestamp) {
+	const { baseTime, timescale, trackId } = timestamp;
+	return `${baseTime / timescale} (${baseTime}/${timescale}) trackId: ${trackId}`;
+}
 var MAX_SILENT_FRAME_DURATION = 1e4;
 var AAC_SAMPLES_PER_FRAME = 1024;
 var MPEG_AUDIO_SAMPLE_PER_FRAME = 1152;
 var AC3_SAMPLES_PER_FRAME = 1536;
+var MPEG_TS_PTS_ROLLOVER = 8589934592;
 var chromeVersion = null;
 var safariWebkitVersion = null;
 function createMp4Sample(isKeyframe, duration, size, cts) {
@@ -12138,7 +12434,8 @@ var MP4Remuxer = class extends Logger {
 		this.config = this.videoTrackConfig = this._initPTS = this._initDTS = null;
 	}
 	resetTimeStamp(defaultTimeStamp) {
-		this.log("initPTS & initDTS reset");
+		const initPTS = this._initPTS;
+		if (!initPTS || !defaultTimeStamp || defaultTimeStamp.trackId !== initPTS.trackId || defaultTimeStamp.baseTime !== initPTS.baseTime || defaultTimeStamp.timescale !== initPTS.timescale) this.log(`Reset initPTS: ${initPTS ? timestampToString(initPTS) : initPTS} > ${defaultTimeStamp ? timestampToString(defaultTimeStamp) : defaultTimeStamp}`);
 		this._initPTS = this._initDTS = defaultTimeStamp;
 	}
 	resetNextTimestamp() {
@@ -12210,7 +12507,7 @@ var MP4Remuxer = class extends Logger {
 				}
 			}
 			if (this.ISGenerated) {
-				if (enoughAudioSamples && enoughVideoSamples) {
+				if (enoughAudioSamples && enoughVideoSamples && timeOffset) {
 					const startPTS = this.getVideoStartPts(videoTrack.samples);
 					const audiovideoTimestampDelta = (normalizePts(audioTrack.samples[0].pts, startPTS) - startPTS) / videoTrack.inputTimeScale;
 					audioTimeOffset += Math.max(0, audiovideoTimestampDelta);
@@ -12251,18 +12548,27 @@ var MP4Remuxer = class extends Logger {
 			id3
 		};
 	}
+	computeInitPts(basetime, timescale, presentationTime, type) {
+		const offset = Math.round(presentationTime * timescale);
+		let timestamp = normalizePts(basetime, offset);
+		if (timestamp < offset) {
+			this.log(`Adjusting PTS for rollover in timeline near ${(offset - timestamp) / timescale} ${type}`);
+			while (timestamp < offset) timestamp += MPEG_TS_PTS_ROLLOVER;
+		}
+		return timestamp - offset;
+	}
 	generateIS(audioTrack, videoTrack, timeOffset, accurateTimeOffset) {
 		const audioSamples = audioTrack.samples;
 		const videoSamples = videoTrack.samples;
 		const typeSupported = this.typeSupported;
 		const tracks = {};
 		const _initPTS = this._initPTS;
-		let computePTSDTS = !_initPTS || accurateTimeOffset;
+		const computePTSDTS = !_initPTS || accurateTimeOffset;
 		let container = "audio/mp4";
 		let initPTS;
 		let initDTS;
 		let timescale;
-		let trackId;
+		let trackId = -1;
 		if (computePTSDTS) initPTS = initDTS = Infinity;
 		if (audioTrack.config && audioSamples.length) {
 			audioTrack.timescale = audioTrack.samplerate;
@@ -12285,8 +12591,8 @@ var MP4Remuxer = class extends Logger {
 			if (computePTSDTS) {
 				trackId = audioTrack.id;
 				timescale = audioTrack.inputTimeScale;
-				if (!_initPTS || timescale !== _initPTS.timescale) initPTS = initDTS = audioSamples[0].pts - Math.round(timescale * timeOffset);
-				else computePTSDTS = false;
+				const initBaseTimestamp = this.computeInitPts(audioSamples[0].pts, timescale, timeOffset, "audio");
+				if (!_initPTS || timescale !== _initPTS.timescale || timeOffset === 0 && initBaseTimestamp < _initPTS.baseTime) initPTS = initDTS = initBaseTimestamp;
 			}
 		}
 		if (videoTrack.sps && videoTrack.pps && videoSamples.length) {
@@ -12304,12 +12610,14 @@ var MP4Remuxer = class extends Logger {
 			if (computePTSDTS) {
 				trackId = videoTrack.id;
 				timescale = videoTrack.inputTimeScale;
-				if (!_initPTS || timescale !== _initPTS.timescale) {
-					const startPTS = this.getVideoStartPts(videoSamples);
-					const startOffset = Math.round(timescale * timeOffset);
-					initDTS = Math.min(initDTS, normalizePts(videoSamples[0].dts, startPTS) - startOffset);
-					initPTS = Math.min(initPTS, startPTS - startOffset);
-				} else computePTSDTS = false;
+				const basePTS = this.getVideoStartPts(videoSamples);
+				const baseDTS = normalizePts(videoSamples[0].dts, basePTS);
+				const videoInitDTS = this.computeInitPts(baseDTS, timescale, timeOffset, "video");
+				const videoInitPTS = this.computeInitPts(basePTS, timescale, timeOffset, "video");
+				if (!_initPTS || timescale !== _initPTS.timescale || isFiniteNumber(initPTS) || timeOffset === 0 && videoInitPTS < _initPTS.baseTime) {
+					initDTS = Math.min(initDTS, videoInitDTS);
+					initPTS = Math.min(initPTS, videoInitDTS);
+				}
 			}
 			this.videoTrackConfig = {
 				width: videoTrack.width,
@@ -12319,14 +12627,18 @@ var MP4Remuxer = class extends Logger {
 		}
 		if (Object.keys(tracks).length) {
 			this.ISGenerated = true;
-			if (computePTSDTS) {
+			if (computePTSDTS && isFiniteNumber(initPTS)) {
+				if (_initPTS) this.warn(`Timestamps at playlist time: ${accurateTimeOffset ? "" : "~"}${timeOffset} ${initPTS / timescale} != initPTS: ${_initPTS.baseTime / _initPTS.timescale} (${_initPTS.baseTime}/${_initPTS.timescale}) trackId: ${_initPTS.trackId}`);
+				this.log(`Found initPTS at playlist time: ${timeOffset} offset: ${initPTS / timescale} (${initPTS}/${timescale}) trackId: ${trackId}`);
 				this._initPTS = {
 					baseTime: initPTS,
-					timescale
+					timescale,
+					trackId
 				};
 				this._initDTS = {
 					baseTime: initDTS,
-					timescale
+					timescale,
+					trackId
 				};
 			} else initPTS = timescale = void 0;
 			return {
@@ -12560,7 +12872,9 @@ var MP4Remuxer = class extends Logger {
 			sample.pts = normalizePts(sample.pts, timeOffsetMpegTS);
 		});
 		if (!contiguous || nextAudioTs < 0) {
+			const sampleCount = inputSamples.length;
 			inputSamples = inputSamples.filter((sample) => sample.pts >= 0);
+			if (sampleCount !== inputSamples.length) this.warn(`Removed ${inputSamples.length - sampleCount} of ${sampleCount} samples (initPTS ${initTime} / ${inputTimeScale})`);
 			if (!inputSamples.length) return;
 			if (videoTimeOffset === 0) nextAudioTs = 0;
 			else if (accurateTimeOffset && !alignedWithVideo) nextAudioTs = Math.max(0, timeOffsetMpegTS - initTime);
@@ -12657,7 +12971,7 @@ var MP4Remuxer = class extends Logger {
 		const moof = rawMPEG ? new Uint8Array(0) : MP4.moof(track.sequenceNumber++, firstPTS / scaleFactor, _extends({}, track, { samples: outputSamples }));
 		track.samples = [];
 		const start = (firstPTS - initTime) / inputTimeScale;
-		const end = nextAudioTs / inputTimeScale;
+		const end = this.nextAudioTs / inputTimeScale;
 		const audioData = {
 			data1: moof,
 			data2: mdat,
@@ -12678,7 +12992,7 @@ function normalizePts(value, reference) {
 	let offset;
 	if (reference === null) return value;
 	if (reference < value) offset = -8589934592;
-	else offset = 8589934592;
+	else offset = MPEG_TS_PTS_ROLLOVER;
 	while (Math.abs(value - reference) > 4294967296) value += offset;
 	return value;
 }
@@ -12740,37 +13054,45 @@ var PassThroughRemuxer = class extends Logger {
 	resetInitSegment(initSegment, audioCodec, videoCodec, decryptdata) {
 		this.audioCodec = audioCodec;
 		this.videoCodec = videoCodec;
-		this.generateInitSegment(patchEncyptionData(initSegment, decryptdata));
+		this.generateInitSegment(initSegment, decryptdata);
 		this.emitInitSegment = true;
 	}
-	generateInitSegment(initSegment) {
+	generateInitSegment(initSegment, decryptdata) {
 		let { audioCodec, videoCodec } = this;
 		if (!(initSegment != null && initSegment.byteLength)) {
 			this.initTracks = void 0;
 			this.initData = void 0;
 			return;
 		}
-		const initData = this.initData = parseInitSegment(initSegment);
-		if (initData.audio) audioCodec = getParsedTrackCodec(initData.audio, ElementaryStreamTypes.AUDIO, this);
-		if (initData.video) videoCodec = getParsedTrackCodec(initData.video, ElementaryStreamTypes.VIDEO, this);
+		const { audio, video } = this.initData = parseInitSegment(initSegment);
+		if (decryptdata) patchEncyptionData(initSegment, decryptdata);
+		else {
+			const eitherTrack = audio || video;
+			if (eitherTrack != null && eitherTrack.encrypted) this.warn(`Init segment with encrypted track with has no key ("${eitherTrack.codec}")!`);
+		}
+		if (audio) audioCodec = getParsedTrackCodec(audio, ElementaryStreamTypes.AUDIO, this);
+		if (video) videoCodec = getParsedTrackCodec(video, ElementaryStreamTypes.VIDEO, this);
 		const tracks = {};
-		if (initData.audio && initData.video) tracks.audiovideo = {
+		if (audio && video) tracks.audiovideo = {
 			container: "video/mp4",
 			codec: audioCodec + "," + videoCodec,
-			supplemental: initData.video.supplemental,
+			supplemental: video.supplemental,
+			encrypted: video.encrypted,
 			initSegment,
 			id: "main"
 		};
-		else if (initData.audio) tracks.audio = {
+		else if (audio) tracks.audio = {
 			container: "audio/mp4",
 			codec: audioCodec,
+			encrypted: audio.encrypted,
 			initSegment,
 			id: "audio"
 		};
-		else if (initData.video) tracks.video = {
+		else if (video) tracks.video = {
 			container: "video/mp4",
 			codec: videoCodec,
-			supplemental: initData.video.supplemental,
+			supplemental: video.supplemental,
+			encrypted: video.encrypted,
 			initSegment,
 			id: "main"
 		};
@@ -12789,7 +13111,7 @@ var PassThroughRemuxer = class extends Logger {
 		};
 		if (!isFiniteNumber(lastEndTime)) lastEndTime = this.lastEndTime = timeOffset || 0;
 		const data = videoTrack.samples;
-		if (!(data != null && data.length)) return result;
+		if (!data.length) return result;
 		const initSegment = {
 			initPTS: void 0,
 			timescale: void 0,
@@ -12815,39 +13137,43 @@ var PassThroughRemuxer = class extends Logger {
 		const audioStartTime = toStartEndOrDefault(audioSampleTimestamps, Infinity);
 		const videoEndTime = toStartEndOrDefault(videoSampleTimestamps, 0, true);
 		const audioEndTime = toStartEndOrDefault(audioSampleTimestamps, 0, true);
-		let baseOffsetSamples;
 		let decodeTime = timeOffset;
 		let duration = 0;
-		if (audioSampleTimestamps && (!videoSampleTimestamps || !initPTS && audioStartTime < videoStartTime || initPTS && initPTS.trackId === initData.audio.id)) {
-			initSegment.trackId = initData.audio.id;
-			baseOffsetSamples = audioSampleTimestamps;
-			duration = audioEndTime - audioStartTime;
-		} else if (videoSampleTimestamps) {
-			initSegment.trackId = initData.video.id;
-			baseOffsetSamples = videoSampleTimestamps;
-			duration = videoEndTime - videoStartTime;
-		}
+		const syncOnAudio = audioSampleTimestamps && (!videoSampleTimestamps || !initPTS && audioStartTime < videoStartTime || initPTS && initPTS.trackId === initData.audio.id);
+		const baseOffsetSamples = syncOnAudio ? audioSampleTimestamps : videoSampleTimestamps;
 		if (baseOffsetSamples) {
 			const timescale = baseOffsetSamples.timescale;
+			const baseTime = baseOffsetSamples.start - timeOffset * timescale;
+			const trackId = syncOnAudio ? initData.audio.id : initData.video.id;
 			decodeTime = baseOffsetSamples.start / timescale;
-			initSegment.initPTS = baseOffsetSamples.start - timeOffset * timescale;
-			initSegment.timescale = timescale;
-			if (!initPTS) this.initPTS = initPTS = {
-				baseTime: initSegment.initPTS,
-				timescale,
-				trackId: initSegment.trackId
-			};
-		}
-		if ((accurateTimeOffset || !initPTS) && (isInvalidInitPts(initPTS, decodeTime, timeOffset, duration) || initSegment.timescale !== initPTS.timescale)) {
-			initSegment.initPTS = decodeTime - timeOffset;
-			initSegment.timescale = 1;
-			if (initPTS && initPTS.timescale === 1) this.warn(`Adjusting initPTS @${timeOffset} from ${initPTS.baseTime / initPTS.timescale} to ${initSegment.initPTS}`);
+			duration = syncOnAudio ? audioEndTime - audioStartTime : videoEndTime - videoStartTime;
+			if ((accurateTimeOffset || !initPTS) && (isInvalidInitPts(initPTS, decodeTime, timeOffset, duration) || timescale !== initPTS.timescale)) {
+				if (initPTS) this.warn(`Timestamps at playlist time: ${accurateTimeOffset ? "" : "~"}${timeOffset} ${baseTime / timescale} != initPTS: ${initPTS.baseTime / initPTS.timescale} (${initPTS.baseTime}/${initPTS.timescale}) trackId: ${initPTS.trackId}`);
+				this.log(`Found initPTS at playlist time: ${timeOffset} offset: ${decodeTime - timeOffset} (${baseTime}/${timescale}) trackId: ${trackId}`);
+				initPTS = null;
+				initSegment.initPTS = baseTime;
+				initSegment.timescale = timescale;
+				initSegment.trackId = trackId;
+			}
+		} else this.warn(`No audio or video samples found for initPTS at playlist time: ${timeOffset}`);
+		if (!initPTS) {
+			if (!initSegment.timescale || initSegment.trackId === void 0 || initSegment.initPTS === void 0) {
+				this.warn("Could not set initPTS");
+				initSegment.initPTS = decodeTime;
+				initSegment.timescale = 1;
+				initSegment.trackId = -1;
+			}
 			this.initPTS = initPTS = {
 				baseTime: initSegment.initPTS,
-				timescale: 1
+				timescale: initSegment.timescale,
+				trackId: initSegment.trackId
 			};
+		} else {
+			initSegment.initPTS = initPTS.baseTime;
+			initSegment.timescale = initPTS.timescale;
+			initSegment.trackId = initPTS.trackId;
 		}
-		const startTime = audioTrack ? decodeTime - initPTS.baseTime / initPTS.timescale : lastEndTime;
+		const startTime = decodeTime - initPTS.baseTime / initPTS.timescale;
 		const endTime = startTime + duration;
 		if (duration > 0) this.lastEndTime = endTime;
 		else {
@@ -12859,6 +13185,7 @@ var PassThroughRemuxer = class extends Logger {
 		let type = "";
 		if (hasAudio) type += "audio";
 		if (hasVideo) type += "video";
+		const encrypted = (initData.audio ? initData.audio.encrypted : false) || (initData.video ? initData.video.encrypted : false);
 		const track = {
 			data1: data,
 			startPTS: startTime,
@@ -12869,7 +13196,8 @@ var PassThroughRemuxer = class extends Logger {
 			hasAudio,
 			hasVideo,
 			nb: 1,
-			dropped: 0
+			dropped: 0,
+			encrypted
 		};
 		result.audio = hasAudio && !hasVideo ? track : void 0;
 		result.video = hasVideo ? track : void 0;
@@ -12902,7 +13230,7 @@ function isInvalidInitPts(initPTS, startDTS, timeOffset, duration) {
 	return Math.abs(startTime - timeOffset) > minDuration;
 }
 function getParsedTrackCodec(track, type, logger) {
-	const parsedCodec = track == null ? void 0 : track.codec;
+	const parsedCodec = track.codec;
 	if (parsedCodec && parsedCodec.length > 4) return parsedCodec;
 	if (type === ElementaryStreamTypes.AUDIO) {
 		if (parsedCodec === "ec-3" || parsedCodec === "ac-3" || parsedCodec === "alac") return parsedCodec;
@@ -13506,15 +13834,16 @@ var AudioStreamController = class extends BaseStreamController {
 		hls.off(Events.FRAG_LOADING, this.onFragLoading, this);
 		hls.off(Events.FRAG_BUFFERED, this.onFragBuffered, this);
 	}
-	onInitPtsFound(event, { frag, id, initPTS, timescale }) {
+	onInitPtsFound(event, { frag, id, initPTS, timescale, trackId }) {
 		if (id === PlaylistLevelType.MAIN) {
 			const cc = frag.cc;
 			const inFlightFrag = this.fragCurrent;
 			this.initPTS[cc] = {
 				baseTime: initPTS,
-				timescale
+				timescale,
+				trackId
 			};
-			this.log(`InitPTS for cc: ${cc} found from main: ${initPTS}/${timescale}`);
+			this.log(`InitPTS for cc: ${cc} found from main: ${initPTS / timescale} (${initPTS}/${timescale}) trackId: ${trackId}`);
 			this.mainAnchor = frag;
 			if (this.state === State.WAITING_INIT_PTS) {
 				const waitingData = this.waitingData;
@@ -13578,18 +13907,9 @@ var AudioStreamController = class extends BaseStreamController {
 				}
 				break;
 			}
-			case State.FRAG_LOADING_WAITING_RETRY: {
-				var _this$media;
-				const now = performance.now();
-				const retryDate = this.retryDate;
-				if (!retryDate || now >= retryDate || (_this$media = this.media) != null && _this$media.seeking) {
-					const { levels, trackId } = this;
-					this.log("RetryDate reached, switch back to IDLE state");
-					this.resetStartWhenNotLoaded((levels == null ? void 0 : levels[trackId]) || null);
-					this.state = State.IDLE;
-				}
+			case State.FRAG_LOADING_WAITING_RETRY:
+				this.checkRetryDate();
 				break;
-			}
 			case State.WAITING_INIT_PTS: {
 				const waitingData = this.waitingData;
 				if (waitingData) {
@@ -13671,6 +13991,7 @@ var AudioStreamController = class extends BaseStreamController {
 			this.bufferFlushed = true;
 			return;
 		}
+		if (this.exceedsMaxBuffer(bufferInfo, maxBufLen, frag)) return;
 		let mainFragLoading = ((_this$mainFragLoading2 = this.mainFragLoading) == null ? void 0 : _this$mainFragLoading2.frag) || null;
 		if (!this.audioOnly && this.startFragRequested && mainFragLoading && isMediaFragment(frag) && !frag.endList && (!trackDetails.live || !this.loadingParts && targetBufferTime < this.hls.liveSyncPosition)) {
 			if (this.fragmentTracker.getState(mainFragLoading) === FragmentState.OK) this.mainFragLoading = mainFragLoading = null;
@@ -13939,6 +14260,7 @@ var AudioStreamController = class extends BaseStreamController {
 		if (this.switchingTrack && audio) this.completeAudioSwitch(this.switchingTrack);
 		if (initSegment != null && initSegment.tracks) {
 			const mapFragment = frag.initSegment || frag;
+			if (this.unhandledEncryptionError(initSegment, frag)) return;
 			this._bufferInitSegment(level, initSegment.tracks, mapFragment, chunkMeta);
 			hls.trigger(Events.FRAG_PARSING_INIT_SEGMENT, {
 				frag: mapFragment,
@@ -14085,8 +14407,8 @@ var BasePlaylistController = class extends Logger {
 			}
 			if (foundIndex !== -1) {
 				const attr = renditionReports[foundIndex];
-				const msn = parseInt(attr["LAST-MSN"]) || (previous == null ? void 0 : previous.lastPartSn);
-				let part = parseInt(attr["LAST-PART"]) || (previous == null ? void 0 : previous.lastPartIndex);
+				const msn = parseInt(attr["LAST-MSN"]) || previous.lastPartSn;
+				let part = parseInt(attr["LAST-PART"]) || previous.lastPartIndex;
 				if (this.hls.config.lowLatencyMode) {
 					const currentGoal = Math.min(previous.age - previous.partTarget, previous.targetduration);
 					if (part >= 0 && currentGoal > previous.partTarget) part += 1;
@@ -14123,14 +14445,14 @@ var BasePlaylistController = class extends Logger {
 			const offset = Math.max(timelineOffset || 0, 0);
 			details.appliedTimelineOffset = offset;
 			details.fragments.forEach((frag) => {
-				frag.start = frag.playlistOffset + offset;
+				frag.setStart(frag.playlistOffset + offset);
 			});
 		}
 		if (details.live || previousDetails != null && previousDetails.live) {
 			const levelOrTrack = "levelInfo" in data ? data.levelInfo : data.track;
 			details.reloaded(previousDetails);
 			if (previousDetails && details.fragments.length > 0) {
-				mergeDetails(previousDetails, details);
+				mergeDetails(previousDetails, details, this);
 				const error = details.playlistParsingError;
 				if (error) {
 					this.warn(error);
@@ -14160,7 +14482,7 @@ var BasePlaylistController = class extends Logger {
 			const position = bufferInfo ? bufferInfo.end - bufferInfo.len : 0;
 			const reloadInterval = computeReloadInterval(details, (details.edge - position) * 1e3);
 			if (details.requestScheduled + reloadInterval < now) details.requestScheduled = now;
-			else details.requestScheduled += reloadInterval;
+			else if (details.requestScheduled <= now) details.requestScheduled += reloadInterval;
 			this.log(`live playlist ${index} ${details.advanced ? "REFRESHED " + details.lastPartSn + "-" + details.lastPartIndex : details.updated ? "UPDATED" : "MISSED"}`);
 			if (!this.canLoad || !details.live) return;
 			let deliveryDirectives;
@@ -14670,6 +14992,7 @@ var BufferController = class extends Logger {
 			var _this$mediaSource;
 			if (!this.hls) return;
 			if (((_this$mediaSource = this.mediaSource) == null ? void 0 : _this$mediaSource.readyState) !== "open") return;
+			if (!this.media || this.media.seeking) return;
 			this.hls.pauseBuffering();
 		};
 		this._onStartStreaming = (event) => {
@@ -14680,8 +15003,8 @@ var BufferController = class extends Logger {
 			const { media, mediaSource } = this;
 			if (e) this.log("Media source opened");
 			if (!media || !mediaSource) return;
-			mediaSource.removeEventListener("sourceopen", this._onMediaSourceOpen);
-			media.removeEventListener("emptied", this._onMediaEmptied);
+			removeEventListener(mediaSource, "sourceopen", this._onMediaSourceOpen);
+			removeEventListener(media, "emptied", this._onMediaEmptied);
 			this.updateDuration();
 			this.hls.trigger(Events.MEDIA_ATTACHED, {
 				media,
@@ -14721,6 +15044,7 @@ var BufferController = class extends Logger {
 		this._onMediaSourceOpen = this._onMediaSourceClose = null;
 		this._onMediaSourceEnded = null;
 		this._onStartStreaming = this._onEndStreaming = null;
+		this._onMediaEmptied = null;
 	}
 	registerListeners() {
 		const { hls } = this;
@@ -14804,9 +15128,9 @@ var BufferController = class extends Logger {
 	}
 	onMediaAttaching(event, data) {
 		const media = this.media = data.media;
-		const MediaSource = getMediaSource(this.appendSource);
 		this.transferData = this.overrides = void 0;
-		if (media && MediaSource) {
+		const MediaSource = getMediaSource(this.appendSource);
+		if (MediaSource) {
 			const transferringMedia = !!data.mediaSource;
 			if (transferringMedia || data.overrides) {
 				this.transferData = data;
@@ -14831,18 +15155,19 @@ var BufferController = class extends Logger {
 				}
 				else media.src = objectUrl;
 			}
-			media.addEventListener("emptied", this._onMediaEmptied);
+			addEventListener(media, "emptied", this._onMediaEmptied);
+			if (this.appendSource) addEventListener(media, "seeking", this._onStartStreaming);
 		}
 	}
 	assignMediaSource(ms) {
 		var _this$transferData2, _ms$constructor;
 		this.log(`${((_this$transferData2 = this.transferData) == null ? void 0 : _this$transferData2.mediaSource) === ms ? "transferred" : "created"} media source: ${(_ms$constructor = ms.constructor) == null ? void 0 : _ms$constructor.name}`);
-		ms.addEventListener("sourceopen", this._onMediaSourceOpen);
-		ms.addEventListener("sourceended", this._onMediaSourceEnded);
-		ms.addEventListener("sourceclose", this._onMediaSourceClose);
+		addEventListener(ms, "sourceopen", this._onMediaSourceOpen);
+		addEventListener(ms, "sourceended", this._onMediaSourceEnded);
+		addEventListener(ms, "sourceclose", this._onMediaSourceClose);
 		if (this.appendSource) {
-			ms.addEventListener("startstreaming", this._onStartStreaming);
-			ms.addEventListener("endstreaming", this._onEndStreaming);
+			addEventListener(ms, "startstreaming", this._onStartStreaming);
+			addEventListener(ms, "endstreaming", this._onEndStreaming);
 		}
 	}
 	attachTransferred() {
@@ -14854,7 +15179,9 @@ var BufferController = class extends Logger {
 		const trackNames = transferredTracks ? Object.keys(transferredTracks) : null;
 		const trackCount = trackNames ? trackNames.length : 0;
 		const mediaSourceOpenCallback = () => {
-			if (this.media && this.mediaSourceOpenOrEnded) this._onMediaSourceOpen();
+			Promise.resolve().then(() => {
+				if (this.media && this.mediaSourceOpenOrEnded) this._onMediaSourceOpen();
+			});
 		};
 		if (transferredTracks && trackNames && trackCount) {
 			if (!this.tracksReady) {
@@ -14941,18 +15268,19 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 				}
 				if (this.sourceBufferCount) this.onBufferReset();
 			}
-			mediaSource.removeEventListener("sourceopen", this._onMediaSourceOpen);
-			mediaSource.removeEventListener("sourceended", this._onMediaSourceEnded);
-			mediaSource.removeEventListener("sourceclose", this._onMediaSourceClose);
+			removeEventListener(mediaSource, "sourceopen", this._onMediaSourceOpen);
+			removeEventListener(mediaSource, "sourceended", this._onMediaSourceEnded);
+			removeEventListener(mediaSource, "sourceclose", this._onMediaSourceClose);
 			if (this.appendSource) {
-				mediaSource.removeEventListener("startstreaming", this._onStartStreaming);
-				mediaSource.removeEventListener("endstreaming", this._onEndStreaming);
+				removeEventListener(mediaSource, "startstreaming", this._onStartStreaming);
+				removeEventListener(mediaSource, "endstreaming", this._onEndStreaming);
 			}
 			this.mediaSource = null;
 			this._objectUrl = null;
 		}
 		if (media) {
-			media.removeEventListener("emptied", this._onMediaEmptied);
+			removeEventListener(media, "emptied", this._onMediaEmptied);
+			removeEventListener(media, "seeking", this._onStartStreaming);
 			if (!transferringMedia) {
 				if (_objectUrl) self.URL.revokeObjectURL(_objectUrl);
 				if (this.mediaSrc === _objectUrl) {
@@ -14994,6 +15322,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		this.operationQueue = new BufferOperationQueue(this.tracks);
 	}
 	onBufferCodecs(event, data) {
+		var _data$audio;
 		const tracks = this.tracks;
 		const trackNames = Object.keys(data);
 		this.log(`BUFFER_CODECS: "${trackNames}" (current SB count ${this.sourceBufferCount})`);
@@ -15004,10 +15333,10 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 			return;
 		}
 		trackNames.forEach((trackName) => {
-			var _this$transferData3, _this$transferData3$t, _trackCodec;
+			var _this$transferData3, _trackCodec;
 			const { id, codec, levelCodec, container, metadata, supplemental } = data[trackName];
 			let track = tracks[trackName];
-			const transferredTrack = (_this$transferData3 = this.transferData) == null ? void 0 : (_this$transferData3$t = _this$transferData3.tracks) == null ? void 0 : _this$transferData3$t[trackName];
+			const transferredTrack = (_this$transferData3 = this.transferData) == null || (_this$transferData3 = _this$transferData3.tracks) == null ? void 0 : _this$transferData3[trackName];
 			const sbTrack = transferredTrack != null && transferredTrack.buffer ? transferredTrack : track;
 			const sbCodec = (sbTrack == null ? void 0 : sbTrack.pendingCodec) || (sbTrack == null ? void 0 : sbTrack.codec);
 			const trackLevelCodec = sbTrack == null ? void 0 : sbTrack.levelCodec;
@@ -15035,6 +15364,10 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		});
 		if (this.tracksReady || this.sourceBufferCount) data.tracks = this.sourceBufferTracks;
 		if (this.sourceBufferCount) return;
+		if (this.bufferCodecEventsTotal > 1 && !this.tracks.video && !data.video && ((_data$audio = data.audio) == null ? void 0 : _data$audio.id) === "main") {
+			this.log(`Main audio-only`);
+			this.bufferCodecEventsTotal = 1;
+		}
 		if (this.mediaSourceOpenOrEnded) this.checkPendingTracks();
 	}
 	get sourceBufferTracks() {
@@ -15130,7 +15463,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		if (videoSb && sn !== "initSegment") {
 			const partOrFrag = part || frag;
 			const blockedAudioAppend = this.blockedAudioAppend;
-			if (type === "audio" && parent !== "main" && !this.blockedAudioAppend) {
+			if (type === "audio" && parent !== "main" && !this.blockedAudioAppend && !(videoTrack.ending || videoTrack.ended)) {
 				const pTime = partOrFrag.start + partOrFrag.duration * .05;
 				const vbuffered = videoSb.buffered;
 				const vappending = this.currentOp("video");
@@ -15209,6 +15542,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 				this.hls.trigger(Events.ERROR, event);
 			}
 		};
+		this.log(`queuing "${type}" append sn: ${sn}${part ? " p: " + part.index : ""} of ${frag.type === PlaylistLevelType.MAIN ? "level" : "track"} ${frag.level} cc: ${cc}`);
 		this.append(operation, type, this.isPending(this.tracks[type]));
 	}
 	getFlushOp(type, start, end) {
@@ -15266,8 +15600,11 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 	}
 	get bufferedToEnd() {
 		return this.sourceBufferCount > 0 && !this.sourceBuffers.some(([type]) => {
-			var _this$tracks$type3, _this$tracks$type4;
-			return type && (!((_this$tracks$type3 = this.tracks[type]) != null && _this$tracks$type3.ended) || ((_this$tracks$type4 = this.tracks[type]) == null ? void 0 : _this$tracks$type4.ending));
+			if (type) {
+				const track = this.tracks[type];
+				if (track) return !track.ended || track.ending;
+			}
+			return false;
 		});
 	}
 	onBufferEos(event, data) {
@@ -15286,8 +15623,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		});
 		const allowEndOfStream = ((_this$overrides = this.overrides) == null ? void 0 : _this$overrides.endOfStream) !== false;
 		if (this.sourceBufferCount > 0 && !this.sourceBuffers.some(([type]) => {
-			var _this$tracks$type5;
-			return type && !((_this$tracks$type5 = this.tracks[type]) != null && _this$tracks$type5.ended);
+			var _this$tracks$type3;
+			return type && !((_this$tracks$type3 = this.tracks[type]) != null && _this$tracks$type3.ended);
 		})) {
 			if (allowEndOfStream) {
 				this.log(`Queueing EOS`);
@@ -15306,7 +15643,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 				this.tracksEnded();
 				this.hls.trigger(Events.BUFFERED_TO_END, void 0);
 			}
-		}
+		} else if (data.type === "video") this.unblockAudio();
 	}
 	tracksEnded() {
 		this.sourceBuffers.forEach(([type]) => {
@@ -15355,8 +15692,9 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 			const targetBackBufferPosition = Math.floor(currentTime / targetDuration) * targetDuration - maxBackBufferLength;
 			this.flushBackBuffer(currentTime, targetDuration, targetBackBufferPosition);
 		}
-		if (isFiniteNumber(config.frontBufferFlushThreshold) && config.frontBufferFlushThreshold > 0) {
-			const frontBufferLength = Math.max(config.maxBufferLength, config.frontBufferFlushThreshold);
+		const frontBufferFlushThreshold = config.frontBufferFlushThreshold;
+		if (isFiniteNumber(frontBufferFlushThreshold) && frontBufferFlushThreshold > 0) {
+			const frontBufferLength = Math.max(config.maxBufferLength, frontBufferFlushThreshold);
 			const maxFrontBufferLength = Math.max(frontBufferLength, targetDuration);
 			const targetFrontBufferPosition = Math.floor(currentTime / targetDuration) * targetDuration + maxFrontBufferLength;
 			this.flushFrontBuffer(currentTime, targetDuration, targetFrontBufferPosition);
@@ -15407,7 +15745,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		if (!details || !this.media || (mediaSource == null ? void 0 : mediaSource.readyState) !== "open") return null;
 		const playlistEnd = details.edge;
 		if (details.live && this.hls.config.liveDurationInfinity) {
-			if (details.fragments.length && details.live && !!mediaSource.setLiveSeekableRange) {
+			if (details.fragments.length && !!mediaSource.setLiveSeekableRange) {
 				const start = Math.max(0, details.fragmentStart);
 				return {
 					duration: Infinity,
@@ -15559,7 +15897,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 	}
 	get mediaSrc() {
 		var _this$media2, _this$media2$querySel;
-		const media = ((_this$media2 = this.media) == null ? void 0 : (_this$media2$querySel = _this$media2.querySelector) == null ? void 0 : _this$media2$querySel.call(_this$media2, "source")) || this.media;
+		const media = ((_this$media2 = this.media) == null || (_this$media2$querySel = _this$media2.querySelector) == null ? void 0 : _this$media2$querySel.call(_this$media2, "source")) || this.media;
 		return media == null ? void 0 : media.src;
 	}
 	onSBUpdateStart(type) {
@@ -15662,8 +16000,8 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 	}
 	stepOperationQueue(bufferNames) {
 		bufferNames.forEach((type) => {
-			var _this$tracks$type6;
-			const sb = (_this$tracks$type6 = this.tracks[type]) == null ? void 0 : _this$tracks$type6.buffer;
+			var _this$tracks$type4;
+			const sb = (_this$tracks$type4 = this.tracks[type]) == null ? void 0 : _this$tracks$type4.buffer;
 			if (!sb || sb.updating) return;
 			this.shiftAndExecuteNext(type);
 		});
@@ -15703,7 +16041,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 			event,
 			listener
 		});
-		buffer.addEventListener(event, listener);
+		addEventListener(buffer, event, listener);
 	}
 	removeBufferListeners(type) {
 		const track = this.tracks[type];
@@ -15711,7 +16049,7 @@ transfer tracks: ${stringify(transferredTracks, (key, value) => key === "initSeg
 		const buffer = track.buffer;
 		if (!buffer) return;
 		track.listeners.forEach((l) => {
-			buffer.removeEventListener(l.event, l.listener);
+			removeEventListener(buffer, l.event, l.listener);
 		});
 		track.listeners.length = 0;
 	}
@@ -15914,67 +16252,6 @@ var CmcdObjectType = {
 	OTHER: "o"
 };
 var CmcdStreamingFormat = { HLS: "h" };
-var CmcdHeaderField = {
-	OBJECT: "CMCD-Object",
-	REQUEST: "CMCD-Request",
-	SESSION: "CMCD-Session",
-	STATUS: "CMCD-Status"
-};
-var CmcdHeaderMap = {
-	[CmcdHeaderField.OBJECT]: [
-		"br",
-		"ab",
-		"d",
-		"ot",
-		"tb",
-		"tpb",
-		"lb",
-		"tab",
-		"lab",
-		"url"
-	],
-	[CmcdHeaderField.REQUEST]: [
-		"pb",
-		"bl",
-		"tbl",
-		"dl",
-		"ltc",
-		"mtp",
-		"nor",
-		"nrr",
-		"rc",
-		"sn",
-		"sta",
-		"su",
-		"ttfb",
-		"ttfbb",
-		"ttlb",
-		"cmsdd",
-		"cmsds",
-		"smrt",
-		"df",
-		"cs"
-	],
-	[CmcdHeaderField.SESSION]: [
-		"cid",
-		"pr",
-		"sf",
-		"sid",
-		"st",
-		"v",
-		"msd"
-	],
-	[CmcdHeaderField.STATUS]: [
-		"bs",
-		"bsd",
-		"cdn",
-		"rtp",
-		"bg",
-		"pt",
-		"ec",
-		"e"
-	]
-};
 var SfItem = class SfItem {
 	constructor(value, params) {
 		if (Array.isArray(value)) value = value.map((v) => v instanceof SfItem ? v : new SfItem(v));
@@ -16092,7 +16369,7 @@ function serializeInnerList(value) {
 	return `(${value.value.map(serializeItem).join(" ")})${serializeParams(value.params)}`;
 }
 function serializeDict(dict, options = { whitespace: true }) {
-	if (typeof dict !== "object") throw serializeError(dict, DICT);
+	if (typeof dict !== "object" || dict == null) throw serializeError(dict, DICT);
 	const entries = dict instanceof Map ? dict.entries() : Object.entries(dict);
 	const optionalWhiteSpace = (options === null || options === void 0 ? void 0 : options.whitespace) ? " " : "";
 	return Array.from(entries).map(([key, item]) => {
@@ -16110,6 +16387,79 @@ function serializeDict(dict, options = { whitespace: true }) {
 function encodeSfDict(value, options) {
 	return serializeDict(value, options);
 }
+var CMCD_OBJECT = "CMCD-Object";
+var CMCD_REQUEST = "CMCD-Request";
+var CMCD_SESSION = "CMCD-Session";
+var CMCD_STATUS = "CMCD-Status";
+var CMCD_HEADER_MAP = {
+	br: CMCD_OBJECT,
+	ab: CMCD_OBJECT,
+	d: CMCD_OBJECT,
+	ot: CMCD_OBJECT,
+	tb: CMCD_OBJECT,
+	tpb: CMCD_OBJECT,
+	lb: CMCD_OBJECT,
+	tab: CMCD_OBJECT,
+	lab: CMCD_OBJECT,
+	url: CMCD_OBJECT,
+	pb: CMCD_REQUEST,
+	bl: CMCD_REQUEST,
+	tbl: CMCD_REQUEST,
+	dl: CMCD_REQUEST,
+	ltc: CMCD_REQUEST,
+	mtp: CMCD_REQUEST,
+	nor: CMCD_REQUEST,
+	nrr: CMCD_REQUEST,
+	rc: CMCD_REQUEST,
+	sn: CMCD_REQUEST,
+	sta: CMCD_REQUEST,
+	su: CMCD_REQUEST,
+	ttfb: CMCD_REQUEST,
+	ttfbb: CMCD_REQUEST,
+	ttlb: CMCD_REQUEST,
+	cmsdd: CMCD_REQUEST,
+	cmsds: CMCD_REQUEST,
+	smrt: CMCD_REQUEST,
+	df: CMCD_REQUEST,
+	cs: CMCD_REQUEST,
+	ts: CMCD_REQUEST,
+	cid: CMCD_SESSION,
+	pr: CMCD_SESSION,
+	sf: CMCD_SESSION,
+	sid: CMCD_SESSION,
+	st: CMCD_SESSION,
+	v: CMCD_SESSION,
+	msd: CMCD_SESSION,
+	bs: CMCD_STATUS,
+	bsd: CMCD_STATUS,
+	cdn: CMCD_STATUS,
+	rtp: CMCD_STATUS,
+	bg: CMCD_STATUS,
+	pt: CMCD_STATUS,
+	ec: CMCD_STATUS,
+	e: CMCD_STATUS
+};
+var CmcdHeaderField = { REQUEST: CMCD_REQUEST };
+function createHeaderMap(headerMap) {
+	return Object.keys(headerMap).reduce((acc, field) => {
+		var _a;
+		(_a = headerMap[field]) === null || _a === void 0 || _a.forEach((key) => acc[key] = field);
+		return acc;
+	}, {});
+}
+function groupCmcdHeaders(cmcd, customHeaderMap) {
+	const result = {};
+	if (!cmcd) return result;
+	const keys = Object.keys(cmcd);
+	const custom = customHeaderMap ? createHeaderMap(customHeaderMap) : {};
+	return keys.reduce((acc, key) => {
+		var _a;
+		const field = CMCD_HEADER_MAP[key] || custom[key] || CmcdHeaderField.REQUEST;
+		const data = (_a = acc[field]) !== null && _a !== void 0 ? _a : acc[field] = {};
+		data[key] = cmcd[key];
+		return acc;
+	}, result);
+}
 function isTokenField(key) {
 	return [
 		"ot",
@@ -16123,6 +16473,7 @@ function isValid(value) {
 	if (typeof value === "number") return isFiniteNumber(value);
 	return value != null && value !== "" && value !== false;
 }
+var CMCD_EVENT_MODE = "event";
 function urlToRelativePath(url, base) {
 	const to = new URL(url);
 	const from = new URL(base);
@@ -16137,62 +16488,171 @@ function urlToRelativePath(url, base) {
 		fromPath.shift();
 		toPath.unshift("..");
 	}
-	return toPath.join("/");
+	return toPath.join("/") + to.search + to.hash;
 }
 var toRounded = (value) => Math.round(value);
 var toUrlSafe = (value, options) => {
-	if (options === null || options === void 0 ? void 0 : options.baseUrl) value = urlToRelativePath(value, options.baseUrl);
-	return encodeURIComponent(value);
+	if (Array.isArray(value)) return value.map((item) => toUrlSafe(item, options));
+	if (value instanceof SfItem && typeof value.value === "string") return new SfItem(toUrlSafe(value.value, options), value.params);
+	else {
+		if (options.baseUrl) value = urlToRelativePath(value, options.baseUrl);
+		return options.version === 1 ? encodeURIComponent(value) : value;
+	}
 };
 var toHundred = (value) => toRounded(value / 100) * 100;
-var CmcdFormatters = {
+var nor = (value, options) => {
+	let norValue = value;
+	if (options.version >= 2) {
+		if (value instanceof SfItem && typeof value.value === "string") norValue = new SfItem([value]);
+		else if (typeof value === "string") norValue = [value];
+	}
+	return toUrlSafe(norValue, options);
+};
+var CMCD_FORMATTER_MAP = {
 	br: toRounded,
 	d: toRounded,
 	bl: toHundred,
 	dl: toHundred,
 	mtp: toHundred,
-	nor: toUrlSafe,
+	nor,
 	rtp: toHundred,
 	tb: toRounded
 };
-function processCmcd(obj, options) {
+var CMCD_REQUEST_MODE = "request";
+var CMCD_RESPONSE_MODE = "response";
+var CMCD_COMMON_KEYS = [
+	"ab",
+	"bg",
+	"bl",
+	"br",
+	"bs",
+	"bsd",
+	"cdn",
+	"cid",
+	"cs",
+	"df",
+	"ec",
+	"lab",
+	"lb",
+	"ltc",
+	"msd",
+	"mtp",
+	"pb",
+	"pr",
+	"pt",
+	"sf",
+	"sid",
+	"sn",
+	"st",
+	"sta",
+	"tab",
+	"tb",
+	"tbl",
+	"tpb",
+	"ts",
+	"v"
+];
+var CMCD_EVENT_KEYS = ["e"];
+var CUSTOM_KEY_REGEX = /^[a-zA-Z0-9-.]+-[a-zA-Z0-9-.]+$/;
+function isCmcdCustomKey(key) {
+	return CUSTOM_KEY_REGEX.test(key);
+}
+function isCmcdEventKey(key) {
+	return CMCD_COMMON_KEYS.includes(key) || CMCD_EVENT_KEYS.includes(key) || isCmcdCustomKey(key);
+}
+var CMCD_REQUEST_KEYS = [
+	"d",
+	"dl",
+	"nor",
+	"ot",
+	"rtp",
+	"su"
+];
+function isCmcdRequestKey(key) {
+	return CMCD_COMMON_KEYS.includes(key) || CMCD_REQUEST_KEYS.includes(key) || isCmcdCustomKey(key);
+}
+var CMCD_RESPONSE_KEYS = [
+	"cmsdd",
+	"cmsds",
+	"rc",
+	"smrt",
+	"ttfb",
+	"ttfbb",
+	"ttlb",
+	"url"
+];
+function isCmcdResponseKey(key) {
+	return CMCD_COMMON_KEYS.includes(key) || CMCD_REQUEST_KEYS.includes(key) || CMCD_RESPONSE_KEYS.includes(key) || isCmcdCustomKey(key);
+}
+var CMCD_V1_KEYS = [
+	"bl",
+	"br",
+	"bs",
+	"cid",
+	"d",
+	"dl",
+	"mtp",
+	"nor",
+	"nrr",
+	"ot",
+	"pr",
+	"rtp",
+	"sf",
+	"sid",
+	"st",
+	"su",
+	"tb",
+	"v"
+];
+function isCmcdV1Key(key) {
+	return CMCD_V1_KEYS.includes(key) || isCmcdCustomKey(key);
+}
+var filterMap = {
+	[CMCD_RESPONSE_MODE]: isCmcdResponseKey,
+	[CMCD_EVENT_MODE]: isCmcdEventKey,
+	[CMCD_REQUEST_MODE]: isCmcdRequestKey
+};
+function prepareCmcdData(obj, options = {}) {
 	const results = {};
 	if (obj == null || typeof obj !== "object") return results;
-	const keys = Object.keys(obj).sort();
-	const formatters = _extends({}, CmcdFormatters, options === null || options === void 0 ? void 0 : options.formatters);
-	const filter = options === null || options === void 0 ? void 0 : options.filter;
-	keys.forEach((key) => {
-		if ((filter === null || filter === void 0 ? void 0 : filter(key)) === false) return;
+	const version = options.version || obj["v"] || 1;
+	const reportingMode = options.reportingMode || CMCD_REQUEST_MODE;
+	const keyFilter = version === 1 ? isCmcdV1Key : filterMap[reportingMode];
+	let keys = Object.keys(obj).filter(keyFilter);
+	const filter = options.filter;
+	if (typeof filter === "function") keys = keys.filter(filter);
+	const needsTimestamp = reportingMode === CMCD_RESPONSE_MODE || reportingMode === CMCD_EVENT_MODE;
+	if (needsTimestamp && !keys.includes("ts")) keys.push("ts");
+	if (version > 1 && !keys.includes("v")) keys.push("v");
+	const formatters = _extends({}, CMCD_FORMATTER_MAP, options.formatters);
+	const formatterOptions = {
+		version,
+		reportingMode,
+		baseUrl: options.baseUrl
+	};
+	keys.sort().forEach((key) => {
 		let value = obj[key];
 		const formatter = formatters[key];
-		if (formatter) value = formatter(value, options);
-		if (key === "v" && value === 1) return;
+		if (typeof formatter === "function") value = formatter(value, formatterOptions);
+		if (key === "v") {
+			if (version === 1) return;
+			else value = version;
+		}
 		if (key == "pr" && value === 1) return;
+		if (needsTimestamp && key === "ts" && !isFiniteNumber(value)) value = Date.now();
 		if (!isValid(value)) return;
 		if (isTokenField(key) && typeof value === "string") value = new SfToken(value);
 		results[key] = value;
 	});
 	return results;
 }
-function encodeCmcd(cmcd, options = {}) {
-	if (!cmcd) return "";
-	return encodeSfDict(processCmcd(cmcd, options), _extends({ whitespace: false }, options));
-}
 function toCmcdHeaders(cmcd, options = {}) {
 	const result = {};
 	if (!cmcd) return result;
-	const entries = Object.entries(cmcd);
-	const headerMap = Object.entries(CmcdHeaderMap).concat(Object.entries((options === null || options === void 0 ? void 0 : options.customHeaderMap) || {}));
-	const shards = entries.reduce((acc, entry) => {
-		var _a, _b;
-		const [key, value] = entry;
-		const field = ((_a = headerMap.find((entry) => entry[1].includes(key))) === null || _a === void 0 ? void 0 : _a[0]) || CmcdHeaderField.REQUEST;
-		(_b = acc[field]) !== null && _b !== void 0 || (acc[field] = {});
-		acc[field][key] = value;
-		return acc;
-	}, {});
+	const shards = groupCmcdHeaders(prepareCmcdData(cmcd, options), options === null || options === void 0 ? void 0 : options.customHeaderMap);
 	return Object.entries(shards).reduce((acc, [field, value]) => {
-		acc[field] = encodeCmcd(value, options);
+		const shard = encodeSfDict(value, { whitespace: false });
+		if (shard) acc[field] = shard;
 		return acc;
 	}, result);
 }
@@ -16200,10 +16660,18 @@ function appendCmcdHeaders(headers, cmcd, options) {
 	return _extends(headers, toCmcdHeaders(cmcd, options));
 }
 var CMCD_PARAM = "CMCD";
-function toCmcdQuery(cmcd, options = {}) {
+function encodeCmcd(cmcd, options = {}) {
+	if (!cmcd) return "";
+	return encodeSfDict(prepareCmcdData(cmcd, options), { whitespace: false });
+}
+function toCmcdUrl(cmcd, options = {}) {
 	if (!cmcd) return "";
 	const params = encodeCmcd(cmcd, options);
-	return `${CMCD_PARAM}=${encodeURIComponent(params)}`;
+	return encodeURIComponent(params);
+}
+function toCmcdQuery(cmcd, options = {}) {
+	if (!cmcd) return "";
+	return `${CMCD_PARAM}=${toCmcdUrl(cmcd, options)}`;
 }
 var REGEX = /CMCD=[^&#]+/;
 function appendCmcdQuery(url, cmcd, options) {
@@ -16352,9 +16820,9 @@ var CMCDController = class {
 		}
 	}
 	getNextPart(part) {
-		var _this$hls$levels$frag2, _this$hls$levels$frag3;
+		var _this$hls$levels$frag2;
 		const { index, fragment } = part;
-		const partList = (_this$hls$levels$frag2 = this.hls.levels[fragment.level]) == null ? void 0 : (_this$hls$levels$frag3 = _this$hls$levels$frag2.details) == null ? void 0 : _this$hls$levels$frag3.partList;
+		const partList = (_this$hls$levels$frag2 = this.hls.levels[fragment.level]) == null || (_this$hls$levels$frag2 = _this$hls$levels$frag2.details) == null ? void 0 : _this$hls$levels$frag2.partList;
 		if (partList) {
 			const { sn } = fragment;
 			for (let i = partList.length - 1; i >= 0; i--) {
@@ -16795,19 +17263,13 @@ function performUriReplacement(uri, stableId, perOptionKey, uriReplacement) {
 	});
 	return url.href;
 }
-function addEventListener(el, type, listener) {
-	removeEventListener(el, type, listener);
-	el.addEventListener(type, listener);
-}
-function removeEventListener(el, type, listener) {
-	el.removeEventListener(type, listener);
-}
 var EMEController = class EMEController extends Logger {
 	constructor(hls) {
 		super("eme", hls.logger);
 		this.hls = void 0;
 		this.config = void 0;
 		this.media = null;
+		this.mediaResolved = void 0;
 		this.keyFormatPromise = null;
 		this.keySystemAccessPromises = {};
 		this._requestLicenseFailureCount = 0;
@@ -16815,6 +17277,59 @@ var EMEController = class EMEController extends Logger {
 		this.keyIdToKeySessionPromise = {};
 		this.mediaKeys = null;
 		this.setMediaKeysQueue = EMEController.CDMCleanupPromise ? [EMEController.CDMCleanupPromise] : [];
+		this.bannedKeyIds = {};
+		this.onMediaEncrypted = (event) => {
+			const { initDataType, initData } = event;
+			const logMessage = `"${event.type}" event: init data type: "${initDataType}"`;
+			this.debug(logMessage);
+			if (initData === null) return;
+			if (!this.keyFormatPromise) {
+				let keySystems = Object.keys(this.keySystemAccessPromises);
+				if (!keySystems.length) keySystems = getKeySystemsForConfig(this.config);
+				const keyFormats = keySystems.map(keySystemDomainToKeySystemFormat).filter((k) => !!k);
+				this.keyFormatPromise = this.getKeyFormatPromise(keyFormats);
+			}
+			this.keyFormatPromise.then((keySystemFormat) => {
+				const keySystem = keySystemFormatToKeySystemDomain(keySystemFormat);
+				if (initDataType !== "sinf" || keySystem !== KeySystems.FAIRPLAY) {
+					this.log(`Ignoring "${event.type}" event with init data type: "${initDataType}" for selected key-system ${keySystem}`);
+					return;
+				}
+				let keyId;
+				try {
+					const json = bin2str(new Uint8Array(initData));
+					const tenc = parseSinf(base64Decode(JSON.parse(json).sinf));
+					if (!tenc) throw new Error(`'schm' box missing or not cbcs/cenc with schi > tenc`);
+					keyId = new Uint8Array(tenc.subarray(8, 24));
+				} catch (error) {
+					this.warn(`${logMessage} Failed to parse sinf: ${error}`);
+					return;
+				}
+				const keyIdHex = arrayToHex(keyId);
+				const { keyIdToKeySessionPromise, mediaKeySessions } = this;
+				let keySessionContextPromise = keyIdToKeySessionPromise[keyIdHex];
+				for (let i = 0; i < mediaKeySessions.length; i++) {
+					const keyContext = mediaKeySessions[i];
+					const decryptdata = keyContext.decryptdata;
+					if (!decryptdata.keyId) continue;
+					const oldKeyIdHex = arrayToHex(decryptdata.keyId);
+					if (arrayValuesMatch(keyId, decryptdata.keyId) || decryptdata.uri.replace(/-/g, "").indexOf(keyIdHex) !== -1) {
+						keySessionContextPromise = keyIdToKeySessionPromise[oldKeyIdHex];
+						if (!keySessionContextPromise) continue;
+						if (decryptdata.pssh) break;
+						delete keyIdToKeySessionPromise[oldKeyIdHex];
+						decryptdata.pssh = new Uint8Array(initData);
+						decryptdata.keyId = keyId;
+						keySessionContextPromise = keyIdToKeySessionPromise[keyIdHex] = keySessionContextPromise.then(() => {
+							return this.generateRequestWithPreferredKeySession(keyContext, initDataType, initData, "encrypted-event-key-match");
+						});
+						keySessionContextPromise.catch((error) => this.handleError(error));
+						break;
+					}
+				}
+				if (!keySessionContextPromise) this.handleError(new Error(`Key ID ${keyIdHex} not encountered in playlist. Key-system sessions ${mediaKeySessions.length}.`));
+			}).catch((error) => this.handleError(error));
+		};
 		this.onWaitingForKey = (event) => {
 			this.log(`"${event.type}" event`);
 		};
@@ -16830,7 +17345,7 @@ var EMEController = class EMEController extends Logger {
 		config.licenseXhrSetup = config.licenseResponseCallback = void 0;
 		config.drmSystems = config.drmSystemOptions = {};
 		this.hls = this.config = this.keyIdToKeySessionPromise = null;
-		this.onWaitingForKey = null;
+		this.onMediaEncrypted = this.onWaitingForKey = null;
 	}
 	registerListeners() {
 		this.hls.on(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
@@ -16848,7 +17363,7 @@ var EMEController = class EMEController extends Logger {
 	}
 	getLicenseServerUrl(keySystem) {
 		const { drmSystems, widevineLicenseUrl } = this.config;
-		const keySystemConfiguration = drmSystems[keySystem];
+		const keySystemConfiguration = drmSystems == null ? void 0 : drmSystems[keySystem];
 		if (keySystemConfiguration) return keySystemConfiguration.licenseUrl;
 		if (keySystem === KeySystems.WIDEVINE && widevineLicenseUrl) return widevineLicenseUrl;
 	}
@@ -16859,7 +17374,7 @@ var EMEController = class EMEController extends Logger {
 	}
 	getServerCertificateUrl(keySystem) {
 		const { drmSystems } = this.config;
-		const keySystemConfiguration = drmSystems[keySystem];
+		const keySystemConfiguration = drmSystems == null ? void 0 : drmSystems[keySystem];
 		if (keySystemConfiguration) return keySystemConfiguration.serverCertificateUrl;
 		else this.log(`No Server Certificate in config.drmSystems["${keySystem}"]`);
 	}
@@ -16899,13 +17414,14 @@ var EMEController = class EMEController extends Logger {
 		return requestMediaKeySystemAccessFunc(keySystem, supportedConfigurations);
 	}
 	getMediaKeysPromise(keySystem, audioCodecs, videoCodecs) {
-		const mediaKeySystemConfigs = getSupportedMediaKeySystemConfigurations(keySystem, audioCodecs, videoCodecs, this.config.drmSystemOptions);
-		const keySystemAccessPromises = this.keySystemAccessPromises[keySystem];
-		let keySystemAccess = keySystemAccessPromises == null ? void 0 : keySystemAccessPromises.keySystemAccess;
+		var _keySystemAccessPromi;
+		const mediaKeySystemConfigs = getSupportedMediaKeySystemConfigurations(keySystem, audioCodecs, videoCodecs, this.config.drmSystemOptions || {});
+		let keySystemAccessPromises = this.keySystemAccessPromises[keySystem];
+		let keySystemAccess = (_keySystemAccessPromi = keySystemAccessPromises) == null ? void 0 : _keySystemAccessPromi.keySystemAccess;
 		if (!keySystemAccess) {
 			this.log(`Requesting encrypted media "${keySystem}" key-system access with config: ${stringify(mediaKeySystemConfigs)}`);
 			keySystemAccess = this.requestMediaKeySystemAccess(keySystem, mediaKeySystemConfigs);
-			const _keySystemAccessPromises = this.keySystemAccessPromises[keySystem] = { keySystemAccess };
+			const keySystemAccessPromisesNew = keySystemAccessPromises = this.keySystemAccessPromises[keySystem] = { keySystemAccess };
 			keySystemAccess.catch((error) => {
 				this.log(`Failed to obtain access to key-system "${keySystem}": ${error}`);
 			});
@@ -16913,24 +17429,24 @@ var EMEController = class EMEController extends Logger {
 				this.log(`Access for key-system "${mediaKeySystemAccess.keySystem}" obtained`);
 				const certificateRequest = this.fetchServerCertificate(keySystem);
 				this.log(`Create media-keys for "${keySystem}"`);
-				_keySystemAccessPromises.mediaKeys = mediaKeySystemAccess.createMediaKeys().then((mediaKeys) => {
+				const mediaKeys = keySystemAccessPromisesNew.mediaKeys = mediaKeySystemAccess.createMediaKeys().then((mediaKeys) => {
 					this.log(`Media-keys created for "${keySystem}"`);
-					_keySystemAccessPromises.hasMediaKeys = true;
+					keySystemAccessPromisesNew.hasMediaKeys = true;
 					return certificateRequest.then((certificate) => {
 						if (certificate) return this.setMediaKeysServerCertificate(mediaKeys, keySystem, certificate);
 						return mediaKeys;
 					});
 				});
-				_keySystemAccessPromises.mediaKeys.catch((error) => {
+				mediaKeys.catch((error) => {
 					this.error(`Failed to create media-keys for "${keySystem}"}: ${error}`);
 				});
-				return _keySystemAccessPromises.mediaKeys;
+				return mediaKeys;
 			});
 		}
 		return keySystemAccess.then(() => keySystemAccessPromises.mediaKeys);
 	}
 	createMediaKeySessionContext({ decryptdata, keySystem, mediaKeys }) {
-		this.log(`Creating key-system session "${keySystem}" keyId: ${Hex.hexDump(decryptdata.keyId || [])}`);
+		this.log(`Creating key-system session "${keySystem}" keyId: ${arrayToHex(decryptdata.keyId || [])} keyUri: ${decryptdata.uri}`);
 		const mediaKeySessionContext = {
 			decryptdata,
 			keySystem,
@@ -16945,22 +17461,16 @@ var EMEController = class EMEController extends Logger {
 		const decryptdata = mediaKeySessionContext.decryptdata;
 		if (decryptdata.pssh) {
 			const keySessionContext = this.createMediaKeySessionContext(mediaKeySessionContext);
-			const keyId = this.getKeyIdString(decryptdata);
+			const keyId = getKeyIdString(decryptdata);
 			const scheme = "cenc";
 			this.keyIdToKeySessionPromise[keyId] = this.generateRequestWithPreferredKeySession(keySessionContext, scheme, decryptdata.pssh.buffer, "expired");
 		} else this.warn(`Could not renew expired session. Missing pssh initData.`);
 		this.removeSession(mediaKeySessionContext);
 	}
-	getKeyIdString(decryptdata) {
-		if (!decryptdata) throw new Error("Could not read keyId of undefined decryptdata");
-		if (decryptdata.keyId === null) throw new Error("keyId is null");
-		return Hex.hexDump(decryptdata.keyId);
-	}
 	updateKeySession(mediaKeySessionContext, data) {
-		var _mediaKeySessionConte;
 		const keySession = mediaKeySessionContext.mediaKeysSession;
-		this.log(`Updating key-session "${keySession.sessionId}" for keyID ${Hex.hexDump(((_mediaKeySessionConte = mediaKeySessionContext.decryptdata) == null ? void 0 : _mediaKeySessionConte.keyId) || [])}
-      } (data length: ${data ? data.byteLength : data})`);
+		this.log(`Updating key-session "${keySession.sessionId}" for keyId ${arrayToHex(mediaKeySessionContext.decryptdata.keyId || [])}
+      } (data length: ${data.byteLength})`);
 		return keySession.update(data);
 	}
 	getSelectedKeySystemFormats() {
@@ -16976,7 +17486,7 @@ var EMEController = class EMEController extends Logger {
 	}
 	selectKeySystem(keySystemsToAttempt) {
 		return new Promise((resolve, reject) => {
-			return this.getKeySystemSelectionPromise(keySystemsToAttempt).then(({ keySystem }) => {
+			this.getKeySystemSelectionPromise(keySystemsToAttempt).then(({ keySystem }) => {
 				const keySystemFormat = keySystemDomainToKeySystemFormat(keySystem);
 				if (keySystemFormat) resolve(keySystemFormat);
 				else reject(new Error(`Unable to find format for key-system "${keySystem}"`));
@@ -16996,14 +17506,27 @@ var EMEController = class EMEController extends Logger {
 		const keySystemsToAttempt = keyFormats.map(keySystemFormatToKeySystemDomain).filter((value) => !!value && keySystemsInConfig.indexOf(value) !== -1);
 		return this.selectKeySystem(keySystemsToAttempt);
 	}
+	getKeyStatus(decryptdata) {
+		const { mediaKeySessions } = this;
+		for (let i = 0; i < mediaKeySessions.length; i++) {
+			const status = getKeyStatus(decryptdata, mediaKeySessions[i]);
+			if (status) return status;
+		}
+	}
 	loadKey(data) {
 		const decryptdata = data.keyInfo.decryptdata;
-		const keyId = this.getKeyIdString(decryptdata);
+		const keyId = getKeyIdString(decryptdata);
+		const badStatus = this.bannedKeyIds[keyId];
+		if (badStatus || this.getKeyStatus(decryptdata) === "internal-error") {
+			const error = getKeyStatusError(badStatus || "internal-error", decryptdata);
+			this.handleError(error, data.frag);
+			return Promise.reject(error);
+		}
 		const keyDetails = `(keyId: ${keyId} format: "${decryptdata.keyFormat}" method: ${decryptdata.method} uri: ${decryptdata.uri})`;
 		this.log(`Starting session for key ${keyDetails}`);
-		let keyContextPromise = this.keyIdToKeySessionPromise[keyId];
+		const keyContextPromise = this.keyIdToKeySessionPromise[keyId];
 		if (!keyContextPromise) {
-			keyContextPromise = this.getKeySystemForKeyPromise(decryptdata).then(({ keySystem, mediaKeys }) => {
+			const keySessionContextPromise = this.getKeySystemForKeyPromise(decryptdata).then(({ keySystem, mediaKeys }) => {
 				this.throwIfDestroyed();
 				this.log(`Handle encrypted media sn: ${data.frag.sn} ${data.frag.type}: ${data.frag.level} using key ${keyDetails}`);
 				return this.attemptSetMediaKeys(keySystem, mediaKeys).then(() => {
@@ -17014,31 +17537,47 @@ var EMEController = class EMEController extends Logger {
 						decryptdata
 					});
 				});
-			});
-			(this.keyIdToKeySessionPromise[keyId] = keyContextPromise.then((keySessionContext) => {
+			}).then((keySessionContext) => {
 				const scheme = "cenc";
 				const initData = decryptdata.pssh ? decryptdata.pssh.buffer : null;
 				return this.generateRequestWithPreferredKeySession(keySessionContext, scheme, initData, "playlist-key");
-			})).catch((error) => this.handleError(error));
+			});
+			keySessionContextPromise.catch((error) => this.handleError(error, data.frag));
+			this.keyIdToKeySessionPromise[keyId] = keySessionContextPromise;
+			return keySessionContextPromise;
 		}
+		keyContextPromise.catch((error) => {
+			if (error instanceof EMEKeyError) {
+				const errorData = _objectSpread2({}, error.data);
+				if (this.getKeyStatus(decryptdata) === "internal-error") errorData.decryptdata = decryptdata;
+				const clonedError = new EMEKeyError(errorData, error.message);
+				this.handleError(clonedError, data.frag);
+			}
+		});
 		return keyContextPromise;
 	}
 	throwIfDestroyed(message = "Invalid state") {
 		if (!this.hls) throw new Error("invalid state");
 	}
-	handleError(error) {
+	handleError(error, frag) {
 		if (!this.hls) return;
-		this.error(error.message);
-		if (error instanceof EMEKeyError) this.hls.trigger(Events.ERROR, error.data);
-		else this.hls.trigger(Events.ERROR, {
-			type: ErrorTypes.KEY_SYSTEM_ERROR,
-			details: ErrorDetails.KEY_SYSTEM_NO_KEYS,
-			error,
-			fatal: true
-		});
+		if (error instanceof EMEKeyError) {
+			if (frag) error.data.frag = frag;
+			const levelKey = error.data.decryptdata;
+			this.error(`${error.message}${levelKey ? ` (${arrayToHex(levelKey.keyId || [])})` : ""}`);
+			this.hls.trigger(Events.ERROR, error.data);
+		} else {
+			this.error(error.message);
+			this.hls.trigger(Events.ERROR, {
+				type: ErrorTypes.KEY_SYSTEM_ERROR,
+				details: ErrorDetails.KEY_SYSTEM_NO_KEYS,
+				error,
+				fatal: true
+			});
+		}
 	}
 	getKeySystemForKeyPromise(decryptdata) {
-		const keyId = this.getKeyIdString(decryptdata);
+		const keyId = getKeyIdString(decryptdata);
 		const mediaKeySessionContext = this.keyIdToKeySessionPromise[keyId];
 		if (!mediaKeySessionContext) {
 			const keySystem = keySystemFormatToKeySystemDomain(decryptdata.keyFormat);
@@ -17057,14 +17596,19 @@ var EMEController = class EMEController extends Logger {
 		return this.attemptKeySystemAccess(keySystemsToAttempt);
 	}
 	attemptSetMediaKeys(keySystem, mediaKeys) {
+		this.mediaResolved = void 0;
 		if (this.mediaKeys === mediaKeys) return Promise.resolve();
 		const queue = this.setMediaKeysQueue.slice();
 		this.log(`Setting media-keys for "${keySystem}"`);
 		const setMediaKeysPromise = Promise.all(queue).then(() => {
-			if (!this.media) {
-				this.mediaKeys = null;
-				throw new Error("Attempted to set mediaKeys without media element attached");
-			}
+			if (!this.media) return new Promise((resolve, reject) => {
+				this.mediaResolved = () => {
+					this.mediaResolved = void 0;
+					if (!this.media) return reject(new Error("Attempted to set mediaKeys without media element attached"));
+					this.mediaKeys = mediaKeys;
+					this.media.setMediaKeys(mediaKeys).then(resolve).catch(reject);
+				};
+			});
 			return this.media.setMediaKeys(mediaKeys);
 		});
 		this.mediaKeys = mediaKeys;
@@ -17076,8 +17620,8 @@ var EMEController = class EMEController extends Logger {
 		});
 	}
 	generateRequestWithPreferredKeySession(context, initDataType, initData, reason) {
-		var _this$config$drmSyste, _this$config$drmSyste2;
-		const generateRequestFilter = (_this$config$drmSyste = this.config.drmSystems) == null ? void 0 : (_this$config$drmSyste2 = _this$config$drmSyste[context.keySystem]) == null ? void 0 : _this$config$drmSyste2.generateRequest;
+		var _this$config$drmSyste;
+		const generateRequestFilter = (_this$config$drmSyste = this.config.drmSystems) == null || (_this$config$drmSyste = _this$config$drmSyste[context.keySystem]) == null ? void 0 : _this$config$drmSyste.generateRequest;
 		if (generateRequestFilter) try {
 			const mappedInitData = generateRequestFilter.call(this.hls, initDataType, initData, context);
 			if (!mappedInitData) throw new Error("Invalid response from configured generateRequest filter");
@@ -17085,16 +17629,16 @@ var EMEController = class EMEController extends Logger {
 			initData = mappedInitData.initData ? mappedInitData.initData : null;
 			context.decryptdata.pssh = initData ? new Uint8Array(initData) : null;
 		} catch (error) {
-			var _this$hls;
 			this.warn(error.message);
-			if ((_this$hls = this.hls) != null && _this$hls.config.debug) throw error;
+			if (this.hls && this.hls.config.debug) throw error;
 		}
 		if (initData === null) {
 			this.log(`Skipping key-session request for "${reason}" (no initData)`);
 			return Promise.resolve(context);
 		}
-		const keyId = this.getKeyIdString(context.decryptdata);
-		this.log(`Generating key-session request for "${reason}": ${keyId} (init data type: ${initDataType} length: ${initData ? initData.byteLength : null})`);
+		const keyId = getKeyIdString(context.decryptdata);
+		const keyUri = context.decryptdata.uri;
+		this.log(`Generating key-session request for "${reason}" keyId: ${keyId} URI: ${keyUri} (init data type: ${initDataType} length: ${initData.byteLength})`);
 		const licenseStatus = new EventEmitter();
 		const onmessage = context._onmessage = (event) => {
 			const keySession = context.mediaKeysSession;
@@ -17109,74 +17653,101 @@ var EMEController = class EMEController extends Logger {
 				else this.handleError(error);
 			});
 			else if (messageType === "license-release") {
-				if (context.keySystem === KeySystems.FAIRPLAY) {
-					this.updateKeySession(context, strToUtf8array("acknowledged"));
-					this.removeSession(context);
-				}
+				if (context.keySystem === KeySystems.FAIRPLAY) this.updateKeySession(context, strToUtf8array("acknowledged")).then(() => this.removeSession(context)).catch((error) => this.handleError(error));
 			} else this.warn(`unhandled media key message type "${messageType}"`);
+		};
+		const handleKeyStatus = (keyStatus, context) => {
+			context.keyStatus = keyStatus;
+			let keyError;
+			if (keyStatus.startsWith("usable")) licenseStatus.emit("resolved");
+			else if (keyStatus === "internal-error" || keyStatus === "output-restricted" || keyStatus === "output-downscaled") keyError = getKeyStatusError(keyStatus, context.decryptdata);
+			else if (keyStatus === "expired") keyError = new Error(`key expired (keyId: ${keyId})`);
+			else if (keyStatus === "released") keyError = new Error(`key released`);
+			else if (keyStatus === "status-pending");
+			else this.warn(`unhandled key status change "${keyStatus}" (keyId: ${keyId})`);
+			if (keyError) {
+				if (licenseStatus.eventNames().length) licenseStatus.emit("error", keyError);
+				else this.handleError(keyError);
+			}
 		};
 		const onkeystatuseschange = context._onkeystatuseschange = (event) => {
 			if (!context.mediaKeysSession) {
 				licenseStatus.emit("error", new Error("invalid state"));
 				return;
 			}
-			this.onKeyStatusChange(context);
-			const keyStatus = context.keyStatus;
-			licenseStatus.emit("keyStatus", keyStatus);
-			if (keyStatus === "expired") {
-				this.warn(`${context.keySystem} expired for key ${keyId}`);
+			const keyStatuses = this.getKeyStatuses(context);
+			if (!Object.keys(keyStatuses).some((id) => keyStatuses[id] !== "status-pending")) return;
+			if (keyStatuses[keyId] === "expired") {
+				this.log(`Expired key ${stringify(keyStatuses)} in key-session "${context.mediaKeysSession.sessionId}"`);
 				this.renewKeySession(context);
+				return;
+			}
+			let keyStatus = keyStatuses[keyId];
+			if (keyStatus) handleKeyStatus(keyStatus, context);
+			else {
+				var _context$keyStatusTim;
+				const timeout = 1e3;
+				context.keyStatusTimeouts || (context.keyStatusTimeouts = {});
+				(_context$keyStatusTim = context.keyStatusTimeouts)[keyId] || (_context$keyStatusTim[keyId] = self.setTimeout(() => {
+					if (!context.mediaKeysSession || !this.mediaKeys) return;
+					const sessionKeyStatus = this.getKeyStatus(context.decryptdata);
+					if (sessionKeyStatus && sessionKeyStatus !== "status-pending") {
+						this.log(`No status for keyId ${keyId} in key-session "${context.mediaKeysSession.sessionId}". Using session key-status ${sessionKeyStatus} from other session.`);
+						return handleKeyStatus(sessionKeyStatus, context);
+					}
+					this.log(`key status for ${keyId} in key-session "${context.mediaKeysSession.sessionId}" timed out after ${timeout}ms`);
+					keyStatus = "internal-error";
+					handleKeyStatus(keyStatus, context);
+				}, timeout));
+				this.log(`No status for keyId ${keyId} (${stringify(keyStatuses)}).`);
 			}
 		};
 		addEventListener(context.mediaKeysSession, "message", onmessage);
 		addEventListener(context.mediaKeysSession, "keystatuseschange", onkeystatuseschange);
 		const keyUsablePromise = new Promise((resolve, reject) => {
 			licenseStatus.on("error", reject);
-			licenseStatus.on("keyStatus", (keyStatus) => {
-				if (keyStatus.startsWith("usable")) resolve();
-				else if (keyStatus === "output-restricted") reject(new EMEKeyError({
-					type: ErrorTypes.KEY_SYSTEM_ERROR,
-					details: ErrorDetails.KEY_SYSTEM_STATUS_OUTPUT_RESTRICTED,
-					fatal: false
-				}, "HDCP level output restricted"));
-				else if (keyStatus === "internal-error") reject(new EMEKeyError({
-					type: ErrorTypes.KEY_SYSTEM_ERROR,
-					details: ErrorDetails.KEY_SYSTEM_STATUS_INTERNAL_ERROR,
-					fatal: true
-				}, `key status changed to "${keyStatus}"`));
-				else if (keyStatus === "expired") reject(new Error("key expired while generating request"));
-				else this.warn(`unhandled key status change "${keyStatus}"`);
-			});
+			licenseStatus.on("resolved", resolve);
 		});
 		return context.mediaKeysSession.generateRequest(initDataType, initData).then(() => {
-			var _context$mediaKeysSes;
-			this.log(`Request generated for key-session "${(_context$mediaKeysSes = context.mediaKeysSession) == null ? void 0 : _context$mediaKeysSes.sessionId}" keyId: ${keyId}`);
+			this.log(`Request generated for key-session "${context.mediaKeysSession.sessionId}" keyId: ${keyId} URI: ${keyUri}`);
 		}).catch((error) => {
 			throw new EMEKeyError({
 				type: ErrorTypes.KEY_SYSTEM_ERROR,
 				details: ErrorDetails.KEY_SYSTEM_NO_SESSION,
 				error,
+				decryptdata: context.decryptdata,
 				fatal: false
 			}, `Error generating key-session request: ${error}`);
 		}).then(() => keyUsablePromise).catch((error) => {
 			licenseStatus.removeAllListeners();
-			this.removeSession(context);
-			throw error;
+			return this.removeSession(context).then(() => {
+				throw error;
+			});
 		}).then(() => {
 			licenseStatus.removeAllListeners();
 			return context;
 		});
 	}
-	onKeyStatusChange(mediaKeySessionContext) {
+	getKeyStatuses(mediaKeySessionContext) {
+		const keyStatuses = {};
 		mediaKeySessionContext.mediaKeysSession.keyStatuses.forEach((status, keyId) => {
 			if (typeof keyId === "string" && typeof status === "object") {
 				const temp = keyId;
 				keyId = status;
 				status = temp;
 			}
-			this.log(`key status change "${status}" for keyStatuses keyId: ${Hex.hexDump("buffer" in keyId ? new Uint8Array(keyId.buffer, keyId.byteOffset, keyId.byteLength) : new Uint8Array(keyId))} session keyId: ${Hex.hexDump(new Uint8Array(mediaKeySessionContext.decryptdata.keyId || []))} uri: ${mediaKeySessionContext.decryptdata.uri}`);
-			mediaKeySessionContext.keyStatus = status;
+			const keyIdArray = "buffer" in keyId ? new Uint8Array(keyId.buffer, keyId.byteOffset, keyId.byteLength) : new Uint8Array(keyId);
+			if (mediaKeySessionContext.keySystem === KeySystems.PLAYREADY && keyIdArray.length === 16) {
+				const originKeyIdWithStatusChange = arrayToHex(keyIdArray);
+				keyStatuses[originKeyIdWithStatusChange] = status;
+				changeEndianness(keyIdArray);
+			}
+			const keyIdWithStatusChange = arrayToHex(keyIdArray);
+			if (status === "internal-error") this.bannedKeyIds[keyIdWithStatusChange] = status;
+			this.log(`key status change "${status}" for keyStatuses keyId: ${keyIdWithStatusChange} key-session "${mediaKeySessionContext.mediaKeysSession.sessionId}"`);
+			keyStatuses[keyIdWithStatusChange] = status;
 		});
+		return keyStatuses;
 	}
 	fetchServerCertificate(keySystem) {
 		const config = this.config;
@@ -17235,7 +17806,7 @@ var EMEController = class EMEController extends Logger {
 	setMediaKeysServerCertificate(mediaKeys, keySystem, cert) {
 		return new Promise((resolve, reject) => {
 			mediaKeys.setServerCertificate(cert).then((success) => {
-				this.log(`setServerCertificate ${success ? "success" : "not supported by CDM"} (${cert == null ? void 0 : cert.byteLength}) on "${keySystem}"`);
+				this.log(`setServerCertificate ${success ? "success" : "not supported by CDM"} (${cert.byteLength}) on "${keySystem}"`);
 				resolve(mediaKeys);
 			}).catch((error) => {
 				reject(new EMEKeyError({
@@ -17253,8 +17824,9 @@ var EMEController = class EMEController extends Logger {
 				throw new EMEKeyError({
 					type: ErrorTypes.KEY_SYSTEM_ERROR,
 					details: ErrorDetails.KEY_SYSTEM_SESSION_UPDATE_FAILED,
+					decryptdata: context.decryptdata,
 					error,
-					fatal: true
+					fatal: false
 				}, error.message);
 			});
 		});
@@ -17334,6 +17906,7 @@ var EMEController = class EMEController extends Logger {
 						if (this._requestLicenseFailureCount > maxNumRetry || xhr.status >= 400 && xhr.status < 500) reject(new EMEKeyError({
 							type: ErrorTypes.KEY_SYSTEM_ERROR,
 							details: ErrorDetails.KEY_SYSTEM_LICENSE_REQUEST_FAILED,
+							decryptdata: keySessionContext.decryptdata,
 							fatal: true,
 							networkDetails: xhr,
 							response: {
@@ -17356,7 +17929,7 @@ var EMEController = class EMEController extends Logger {
 			this.setupLicenseXHR(xhr, url, keySessionContext, licenseChallenge).then(({ xhr, licenseChallenge }) => {
 				if (keySessionContext.keySystem == KeySystems.PLAYREADY) licenseChallenge = this.unpackPlayReadyKeyMessage(xhr, licenseChallenge);
 				xhr.send(licenseChallenge);
-			});
+			}).catch(reject);
 		});
 	}
 	onDestroying() {
@@ -17367,11 +17940,16 @@ var EMEController = class EMEController extends Logger {
 		if (!this.config.emeEnabled) return;
 		const media = data.media;
 		this.media = media;
+		addEventListener(media, "encrypted", this.onMediaEncrypted);
 		addEventListener(media, "waitingforkey", this.onWaitingForKey);
+		const mediaResolved = this.mediaResolved;
+		if (mediaResolved) mediaResolved();
+		else this.mediaKeys = media.mediaKeys;
 	}
 	onMediaDetached() {
 		const media = this.media;
 		if (media) {
+			removeEventListener(media, "encrypted", this.onMediaEncrypted);
 			removeEventListener(media, "waitingforkey", this.onWaitingForKey);
 			this.media = null;
 			this.mediaKeys = null;
@@ -17381,6 +17959,9 @@ var EMEController = class EMEController extends Logger {
 		var _media$setMediaKeys;
 		this._requestLicenseFailureCount = 0;
 		this.keyIdToKeySessionPromise = {};
+		this.bannedKeyIds = {};
+		const mediaResolved = this.mediaResolved;
+		if (mediaResolved) mediaResolved();
 		if (!this.mediaKeys && !this.mediaKeySessions.length) return;
 		const media = this.media;
 		const mediaKeysList = this.mediaKeySessions.slice();
@@ -17388,19 +17969,19 @@ var EMEController = class EMEController extends Logger {
 		this.mediaKeys = null;
 		LevelKey.clearKeyUriToKeyIdMap();
 		const keySessionCount = mediaKeysList.length;
-		EMEController.CDMCleanupPromise = Promise.all(mediaKeysList.map((mediaKeySessionContext) => this.removeSession(mediaKeySessionContext)).concat(media == null ? void 0 : (_media$setMediaKeys = media.setMediaKeys(null)) == null ? void 0 : _media$setMediaKeys.catch((error) => {
-			var _this$hls2;
+		EMEController.CDMCleanupPromise = Promise.all(mediaKeysList.map((mediaKeySessionContext) => this.removeSession(mediaKeySessionContext)).concat((media == null || (_media$setMediaKeys = media.setMediaKeys(null)) == null ? void 0 : _media$setMediaKeys.catch((error) => {
 			this.log(`Could not clear media keys: ${error}`);
-			(_this$hls2 = this.hls) == null || _this$hls2.trigger(Events.ERROR, {
+			if (!this.hls) return;
+			this.hls.trigger(Events.ERROR, {
 				type: ErrorTypes.OTHER_ERROR,
 				details: ErrorDetails.KEY_SYSTEM_DESTROY_MEDIA_KEYS_ERROR,
 				fatal: false,
 				error: new Error(`Could not clear media keys: ${error}`)
 			});
-		}))).catch((error) => {
-			var _this$hls3;
+		})) || Promise.resolve())).catch((error) => {
 			this.log(`Could not close sessions and clear media keys: ${error}`);
-			(_this$hls3 = this.hls) == null || _this$hls3.trigger(Events.ERROR, {
+			if (!this.hls) return;
+			this.hls.trigger(Events.ERROR, {
 				type: ErrorTypes.OTHER_ERROR,
 				details: ErrorDetails.KEY_SYSTEM_DESTROY_CLOSE_SESSION_ERROR,
 				fatal: false,
@@ -17411,7 +17992,7 @@ var EMEController = class EMEController extends Logger {
 		});
 	}
 	onManifestLoading() {
-		this.keyFormatPromise = null;
+		this._clear();
 	}
 	onManifestLoaded(event, { sessionKeys }) {
 		if (!sessionKeys || !this.config.emeEnabled) return;
@@ -17425,9 +18006,9 @@ var EMEController = class EMEController extends Logger {
 		}
 	}
 	removeSession(mediaKeySessionContext) {
-		const { mediaKeysSession, licenseXhr } = mediaKeySessionContext;
+		const { mediaKeysSession, licenseXhr, decryptdata } = mediaKeySessionContext;
 		if (mediaKeysSession) {
-			this.log(`Remove licenses and keys and close session ${mediaKeysSession.sessionId}`);
+			this.log(`Remove licenses and keys and close session "${mediaKeysSession.sessionId}" keyId: ${arrayToHex((decryptdata == null ? void 0 : decryptdata.keyId) || [])}`);
 			if (mediaKeySessionContext._onmessage) {
 				mediaKeysSession.removeEventListener("message", mediaKeySessionContext._onmessage);
 				mediaKeySessionContext._onmessage = void 0;
@@ -17440,14 +18021,16 @@ var EMEController = class EMEController extends Logger {
 			mediaKeySessionContext.mediaKeysSession = mediaKeySessionContext.decryptdata = mediaKeySessionContext.licenseXhr = void 0;
 			const index = this.mediaKeySessions.indexOf(mediaKeySessionContext);
 			if (index > -1) this.mediaKeySessions.splice(index, 1);
+			const { keyStatusTimeouts } = mediaKeySessionContext;
+			if (keyStatusTimeouts) Object.keys(keyStatusTimeouts).forEach((keyId) => self.clearTimeout(keyStatusTimeouts[keyId]));
 			const { drmSystemOptions } = this.config;
 			return (isPersistentSessionType(drmSystemOptions) ? new Promise((resolve, reject) => {
 				self.setTimeout(() => reject(new Error(`MediaKeySession.remove() timeout`)), 8e3);
-				mediaKeysSession.remove().then(resolve);
+				mediaKeysSession.remove().then(resolve).catch(reject);
 			}) : Promise.resolve()).catch((error) => {
-				var _this$hls4;
 				this.log(`Could not remove session: ${error}`);
-				(_this$hls4 = this.hls) == null || _this$hls4.trigger(Events.ERROR, {
+				if (!this.hls) return;
+				this.hls.trigger(Events.ERROR, {
 					type: ErrorTypes.OTHER_ERROR,
 					details: ErrorDetails.KEY_SYSTEM_DESTROY_REMOVE_SESSION_ERROR,
 					fatal: false,
@@ -17456,9 +18039,9 @@ var EMEController = class EMEController extends Logger {
 			}).then(() => {
 				return mediaKeysSession.close();
 			}).catch((error) => {
-				var _this$hls5;
 				this.log(`Could not close session: ${error}`);
-				(_this$hls5 = this.hls) == null || _this$hls5.trigger(Events.ERROR, {
+				if (!this.hls) return;
+				this.hls.trigger(Events.ERROR, {
 					type: ErrorTypes.OTHER_ERROR,
 					details: ErrorDetails.KEY_SYSTEM_DESTROY_CLOSE_SESSION_ERROR,
 					fatal: false,
@@ -17466,9 +18049,19 @@ var EMEController = class EMEController extends Logger {
 				});
 			});
 		}
+		return Promise.resolve();
 	}
 };
 EMEController.CDMCleanupPromise = void 0;
+function getKeyIdString(decryptdata) {
+	if (!decryptdata) throw new Error("Could not read keyId of undefined decryptdata");
+	if (decryptdata.keyId === null) throw new Error("keyId is null");
+	return arrayToHex(decryptdata.keyId);
+}
+function getKeyStatus(decryptdata, keyContext) {
+	if (decryptdata.keyId && keyContext.mediaKeysSession.keyStatuses.has(decryptdata.keyId)) return keyContext.mediaKeysSession.keyStatuses.get(decryptdata.keyId);
+	if (decryptdata.matches(keyContext.decryptdata)) return keyContext.keyStatus;
+}
 var EMEKeyError = class extends Error {
 	constructor(data, message) {
 		super(message);
@@ -17478,6 +18071,16 @@ var EMEKeyError = class extends Error {
 		data.err = data.error;
 	}
 };
+function getKeyStatusError(keyStatus, decryptdata) {
+	const outputRestricted = keyStatus === "output-restricted";
+	const details = outputRestricted ? ErrorDetails.KEY_SYSTEM_STATUS_OUTPUT_RESTRICTED : ErrorDetails.KEY_SYSTEM_STATUS_INTERNAL_ERROR;
+	return new EMEKeyError({
+		type: ErrorTypes.KEY_SYSTEM_ERROR,
+		details,
+		fatal: false,
+		decryptdata
+	}, outputRestricted ? "HDCP level output restricted" : `key status changed to "${keyStatus}"`);
+}
 var FPSController = class {
 	constructor(hls) {
 		this.hls = void 0;
@@ -18181,16 +18784,11 @@ var HlsAssetPlayer = class {
 		this._currentTime = void 0;
 		this._bufferedEosTime = void 0;
 		this.checkPlayout = () => {
-			if (this.reachedPlayout(this.currentTime)) this.hls.trigger(Events.PLAYOUT_LIMIT_REACHED, {});
+			if (this.reachedPlayout(this.currentTime) && this.hls) this.hls.trigger(Events.PLAYOUT_LIMIT_REACHED, {});
 		};
 		const hls = this.hls = new HlsPlayerClass(userConfig);
 		this.interstitial = interstitial;
 		this.assetItem = assetItem;
-		let uri = assetItem.uri;
-		try {
-			uri = getInterstitialUrl(uri, userConfig.primarySessionId).href;
-		} catch (error) {}
-		hls.loadSource(uri);
 		const detailsLoaded = () => {
 			this.hasDetails = true;
 		};
@@ -18213,17 +18811,28 @@ var HlsAssetPlayer = class {
 		});
 	}
 	get appendInPlace() {
-		var _this$interstitial;
-		return ((_this$interstitial = this.interstitial) == null ? void 0 : _this$interstitial.appendInPlace) || false;
+		return this.interstitial.appendInPlace;
+	}
+	loadSource() {
+		const hls = this.hls;
+		if (!hls) return;
+		if (!hls.url) {
+			let uri = this.assetItem.uri;
+			try {
+				uri = getInterstitialUrl(uri, hls.config.primarySessionId || "").href;
+			} catch (error) {}
+			hls.loadSource(uri);
+		} else if (hls.levels.length && !hls.started) hls.startLoad(-1, true);
 	}
 	bufferedInPlaceToEnd(media) {
 		var _this$hls;
 		if (!this.appendInPlace) return false;
 		if ((_this$hls = this.hls) != null && _this$hls.bufferedToEnd) return true;
-		if (!media || !this._bufferedEosTime) return false;
+		if (!media) return false;
+		const duration = Math.min(this._bufferedEosTime || Infinity, this.duration);
 		const start = this.timelineOffset;
 		const bufferInfo = BufferHelper.bufferInfo(media, start, 0);
-		return this.getAssetTime(bufferInfo.end) >= this._bufferedEosTime - .02;
+		return this.getAssetTime(bufferInfo.end) >= duration - .02;
 	}
 	reachedPlayout(time) {
 		const playoutLimit = this.interstitial.playoutLimit;
@@ -18260,6 +18869,11 @@ var HlsAssetPlayer = class {
 	get duration() {
 		const duration = this.assetItem.duration;
 		if (!duration) return 0;
+		const playoutLimit = this.interstitial.playoutLimit;
+		if (playoutLimit) {
+			const assetPlayout = playoutLimit - this.startOffset;
+			if (assetPlayout > 0 && assetPlayout < duration) return assetPlayout;
+		}
 		return duration;
 	}
 	get remaining() {
@@ -18278,7 +18892,7 @@ var HlsAssetPlayer = class {
 		const timelineOffset = this.timelineOffset;
 		if (value !== timelineOffset) {
 			const diff = value - timelineOffset;
-			if (Math.abs(diff) > 1 / 9e4) {
+			if (Math.abs(diff) > 1 / 9e4 && this.hls) {
 				if (this.hasDetails) throw new Error(`Cannot set timelineOffset after playlists are loaded`);
 				this.hls.config.timelineOffset = value;
 			}
@@ -18305,31 +18919,37 @@ var HlsAssetPlayer = class {
 	}
 	destroy() {
 		this.removeMediaListeners();
-		this.hls.destroy();
-		this.hls = this.interstitial = null;
+		if (this.hls) this.hls.destroy();
+		this.hls = null;
 		this.tracks = this.mediaAttached = this.checkPlayout = null;
 	}
 	attachMedia(data) {
-		this.hls.attachMedia(data);
+		var _this$hls6;
+		this.loadSource();
+		(_this$hls6 = this.hls) == null || _this$hls6.attachMedia(data);
 	}
 	detachMedia() {
+		var _this$hls7;
 		this.removeMediaListeners();
 		this.mediaAttached = null;
-		this.hls.detachMedia();
+		(_this$hls7 = this.hls) == null || _this$hls7.detachMedia();
 	}
 	resumeBuffering() {
-		this.hls.resumeBuffering();
+		var _this$hls8;
+		(_this$hls8 = this.hls) == null || _this$hls8.resumeBuffering();
 	}
 	pauseBuffering() {
-		this.hls.pauseBuffering();
+		var _this$hls9;
+		(_this$hls9 = this.hls) == null || _this$hls9.pauseBuffering();
 	}
 	transferMedia() {
+		var _this$hls0;
 		this.bufferSnapShot();
-		return this.hls.transferMedia();
+		return ((_this$hls0 = this.hls) == null ? void 0 : _this$hls0.transferMedia()) || null;
 	}
 	resetDetails() {
 		const hls = this.hls;
-		if (this.hasDetails) {
+		if (hls && this.hasDetails) {
 			hls.stopLoad();
 			const deleteDetails = (obj) => delete obj.details;
 			hls.levels.forEach(deleteDetails);
@@ -18339,17 +18959,20 @@ var HlsAssetPlayer = class {
 		}
 	}
 	on(event, listener, context) {
-		this.hls.on(event, listener);
+		var _this$hls1;
+		(_this$hls1 = this.hls) == null || _this$hls1.on(event, listener);
 	}
 	once(event, listener, context) {
-		this.hls.once(event, listener);
+		var _this$hls10;
+		(_this$hls10 = this.hls) == null || _this$hls10.once(event, listener);
 	}
 	off(event, listener, context) {
-		this.hls.off(event, listener);
+		var _this$hls11;
+		(_this$hls11 = this.hls) == null || _this$hls11.off(event, listener);
 	}
 	toString() {
-		var _this$hls6;
-		return `HlsAssetPlayer: ${eventAssetToString(this.assetItem)} ${(_this$hls6 = this.hls) == null ? void 0 : _this$hls6.sessionId} ${this.appendInPlace ? "append-in-place" : ""}`;
+		var _this$hls12;
+		return `HlsAssetPlayer: ${eventAssetToString(this.assetItem)} ${(_this$hls12 = this.hls) == null ? void 0 : _this$hls12.sessionId} ${this.appendInPlace ? "append-in-place" : ""}`;
 	}
 };
 var ABUTTING_THRESHOLD_SECONDS = .033;
@@ -18451,14 +19074,14 @@ var InterstitialsSchedule = class extends Logger {
 			const asset = assetList[i];
 			if (!asset.error) {
 				const timelineStart = asset.timelineStart;
-				if (timelinePos === timelineStart || timelinePos > timelineStart && timelinePos < timelineStart + (asset.duration || 0)) return i;
+				if (timelinePos === timelineStart || timelinePos > timelineStart && (timelinePos < timelineStart + (asset.duration || 0) || i === length - 1)) return i;
 			}
 		}
 		return 0;
 	}
 	get assetIdAtEnd() {
-		var _this$items, _this$items2;
-		const interstitialAtEnd = (_this$items = this.items) == null ? void 0 : (_this$items2 = _this$items[this.length - 1]) == null ? void 0 : _this$items2.event;
+		var _this$items;
+		const interstitialAtEnd = (_this$items = this.items) == null || (_this$items = _this$items[this.length - 1]) == null ? void 0 : _this$items.event;
 		if (interstitialAtEnd) {
 			const assetList = interstitialAtEnd.assetList;
 			const assetAtEnd = assetList[assetList.length - 1];
@@ -18495,12 +19118,12 @@ var InterstitialsSchedule = class extends Logger {
 		});
 		this.updateSchedule(mediaSelection, removedInterstitials);
 	}
-	updateSchedule(mediaSelection, removedInterstitials = []) {
+	updateSchedule(mediaSelection, removedInterstitials = [], forceUpdate = false) {
 		const events = this.events || [];
 		if (events.length || removedInterstitials.length || this.length < 2) {
 			const currentItems = this.items;
 			const updatedItems = this.parseSchedule(events, mediaSelection);
-			if (removedInterstitials.length || (currentItems == null ? void 0 : currentItems.length) !== updatedItems.length || updatedItems.some((item, i) => {
+			if (forceUpdate || removedInterstitials.length || (currentItems == null ? void 0 : currentItems.length) !== updatedItems.length || updatedItems.some((item, i) => {
 				return Math.abs(item.playout.start - currentItems[i].playout.start) > .005 || Math.abs(item.playout.end - currentItems[i].playout.end) > .005;
 			})) {
 				this.items = updatedItems;
@@ -18708,10 +19331,6 @@ var InterstitialsSchedule = class extends Logger {
 			this.log(`"${interstitial.identifier}" resumption ${resumeTime} not aligned with estimated timeline end ${resumesInPlaceAt}`);
 			return false;
 		}
-		if (!mediaSelection) {
-			this.log(`"${interstitial.identifier}" resumption ${resumeTime} can not be aligned with media (none selected)`);
-			return false;
-		}
 		return !Object.keys(mediaSelection).some((playlistType) => {
 			const details = mediaSelection[playlistType].details;
 			const playlistEnd = details.edge;
@@ -18738,7 +19357,8 @@ var InterstitialsSchedule = class extends Logger {
 		let sumDuration = 0;
 		let hasUnknownDuration = false;
 		let hasErrors = false;
-		interstitial.assetList.forEach((asset, i) => {
+		for (let i = 0; i < interstitial.assetList.length; i++) {
+			const asset = interstitial.assetList[i];
 			const timelineStart = eventStart + sumDuration;
 			asset.startOffset = sumDuration;
 			asset.timelineStart = timelineStart;
@@ -18746,7 +19366,7 @@ var InterstitialsSchedule = class extends Logger {
 			hasErrors || (hasErrors = !!asset.error);
 			const duration = asset.error ? 0 : asset.duration || 0;
 			sumDuration += duration;
-		});
+		}
 		if (hasUnknownDuration && !hasErrors) interstitial.duration = Math.max(sumDuration, interstitial.duration);
 		else interstitial.duration = sumDuration;
 	}
@@ -18835,7 +19455,11 @@ var AssetListLoader = class {
 	}
 };
 function playWithCatch(media) {
-	media?.play().catch(() => {});
+	var _media$play;
+	media == null || (_media$play = media.play()) == null || _media$play.catch(() => {});
+}
+function timelineMessage(label, time) {
+	return `[${label}] Advancing timeline position to ${time}`;
 }
 var InterstitialsController = class extends Logger {
 	constructor(hls, HlsPlayerClass) {
@@ -18869,10 +19493,11 @@ var InterstitialsController = class extends Logger {
 		};
 		this.onSeeking = () => {
 			const currentTime = this.currentTime;
-			if (currentTime === void 0 || this.playbackDisabled) return;
+			if (currentTime === void 0 || this.playbackDisabled || !this.schedule) return;
 			const diff = currentTime - this.timelinePos;
 			if (Math.abs(diff) < 1 / 7056e5) return;
 			const backwardSeek = diff <= -.01;
+			if (this.timelinePos === -1 && !this.effectivePlayingItem) this.checkStart();
 			this.timelinePos = currentTime;
 			this.bufferedPos = currentTime;
 			const playingItem = this.playingItem;
@@ -18881,15 +19506,19 @@ var InterstitialsController = class extends Logger {
 				return;
 			}
 			if (backwardSeek) {
-				if (this.schedule.resetErrorsInRange(currentTime, currentTime - diff)) this.updateSchedule();
+				if (this.schedule.resetErrorsInRange(currentTime, currentTime - diff)) this.updateSchedule(true);
 			}
 			this.checkBuffer();
 			if (backwardSeek && currentTime < playingItem.start || currentTime >= playingItem.end) {
 				var _this$media;
-				const scheduleIndex = this.schedule.findItemIndexAtTime(this.timelinePos);
+				const playingIndex = this.findItemIndex(playingItem);
+				let scheduleIndex = this.schedule.findItemIndexAtTime(currentTime);
+				if (scheduleIndex === -1) {
+					scheduleIndex = playingIndex + (backwardSeek ? -1 : 1);
+					this.log(`seeked ${backwardSeek ? "back " : ""}to position not covered by schedule ${currentTime} (resolving from ${playingIndex} to ${scheduleIndex})`);
+				}
 				if (!this.isInterstitial(playingItem) && (_this$media = this.media) != null && _this$media.paused) this.shouldPlay = false;
 				if (!backwardSeek) {
-					const playingIndex = this.findItemIndex(playingItem);
 					if (scheduleIndex > playingIndex) {
 						const jumpIndex = this.schedule.findJumpRestrictedIndex(playingIndex + 1, scheduleIndex);
 						if (jumpIndex > playingIndex) {
@@ -18915,11 +19544,19 @@ var InterstitialsController = class extends Logger {
 			}
 			const start = playingAsset.timelineStart;
 			const duration = playingAsset.duration || 0;
-			if (backwardSeek && currentTime < start || currentTime >= start + duration) this.setScheduleToAssetAtTime(currentTime, playingAsset);
+			if (backwardSeek && currentTime < start || currentTime >= start + duration) {
+				var _playingItem$event;
+				if ((_playingItem$event = playingItem.event) != null && _playingItem$event.appendInPlace) {
+					this.clearAssetPlayers(playingItem.event, playingItem);
+					this.flushFrontBuffer(currentTime);
+				}
+				this.setScheduleToAssetAtTime(currentTime, playingAsset);
+			}
 		};
 		this.onTimeupdate = () => {
 			const currentTime = this.currentTime;
 			if (currentTime === void 0 || this.playbackDisabled) return;
+			if (this.timelinePos === -1 && !this.effectivePlayingItem) this.checkStart();
 			if (currentTime > this.timelinePos) {
 				this.timelinePos = currentTime;
 				if (currentTime > this.bufferedPos) this.checkBuffer();
@@ -18937,6 +19574,7 @@ var InterstitialsController = class extends Logger {
 		};
 		this.onScheduleUpdate = (removedInterstitials, previousItems) => {
 			const schedule = this.schedule;
+			if (!schedule) return;
 			const playingItem = this.playingItem;
 			const interstitialEvents = schedule.events || [];
 			const scheduleItems = schedule.items || [];
@@ -18946,6 +19584,29 @@ var InterstitialsController = class extends Logger {
 			if (interstitialsUpdated || previousItems) this.log(`INTERSTITIALS_UPDATED (${interstitialEvents.length}): ${interstitialEvents}
 Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timelinePos}`);
 			if (removedIds.length) this.log(`Removed events ${removedIds}`);
+			let updatedPlayingItem = null;
+			let updatedBufferingItem = null;
+			if (playingItem) {
+				updatedPlayingItem = this.updateItem(playingItem, this.timelinePos);
+				if (this.itemsMatch(playingItem, updatedPlayingItem)) this.playingItem = updatedPlayingItem;
+				else this.waitingItem = this.endedItem = null;
+			}
+			this.waitingItem = this.updateItem(this.waitingItem);
+			this.endedItem = this.updateItem(this.endedItem);
+			const bufferingItem = this.bufferingItem;
+			if (bufferingItem) {
+				updatedBufferingItem = this.updateItem(bufferingItem, this.bufferedPos);
+				if (this.itemsMatch(bufferingItem, updatedBufferingItem)) this.bufferingItem = updatedBufferingItem;
+				else if (bufferingItem.event) {
+					this.bufferingItem = this.playingItem;
+					this.clearInterstitial(bufferingItem.event, null);
+				}
+			}
+			removedInterstitials.forEach((interstitial) => {
+				interstitial.assetList.forEach((asset) => {
+					this.clearAssetPlayer(asset.identifier, null);
+				});
+			});
 			this.playerQueue.forEach((player) => {
 				if (player.interstitial.appendInPlace) {
 					const timelineStart = player.assetItem.timelineStart;
@@ -18956,34 +19617,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 						if (Math.abs(diff) > ALIGNED_END_THRESHOLD_SECONDS) this.warn(`${e} ("${player.assetId}" ${player.timelineOffset}->${timelineStart})`);
 					}
 				}
-			});
-			let trimInPlaceForPlayout = null;
-			if (playingItem) {
-				const updatedPlayingItem = this.updateItem(playingItem, this.timelinePos);
-				if (this.itemsMatch(playingItem, updatedPlayingItem)) {
-					this.playingItem = updatedPlayingItem;
-					this.waitingItem = this.endedItem = null;
-					trimInPlaceForPlayout = () => this.trimInPlace(updatedPlayingItem, playingItem);
-				}
-			} else {
-				this.waitingItem = this.updateItem(this.waitingItem);
-				this.endedItem = this.updateItem(this.endedItem);
-			}
-			const bufferingItem = this.bufferingItem;
-			if (bufferingItem) {
-				const updatedBufferingItem = this.updateItem(bufferingItem, this.bufferedPos);
-				if (this.itemsMatch(bufferingItem, updatedBufferingItem)) {
-					this.bufferingItem = updatedBufferingItem;
-					trimInPlaceForPlayout || (trimInPlaceForPlayout = () => this.trimInPlace(updatedBufferingItem, bufferingItem));
-				} else if (bufferingItem.event) {
-					this.bufferingItem = this.playingItem;
-					this.clearInterstitial(bufferingItem.event, null);
-				}
-			}
-			removedInterstitials.forEach((interstitial) => {
-				interstitial.assetList.forEach((asset) => {
-					this.clearAssetPlayer(asset.identifier, null);
-				});
 			});
 			if (interstitialsUpdated || previousItems) {
 				this.hls.trigger(Events.INTERSTITIALS_UPDATED, {
@@ -18997,7 +19630,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 					this.primaryFallback(playingItem.event);
 					return;
 				}
-				if (trimInPlaceForPlayout) trimInPlaceForPlayout();
+				if (playingItem) this.trimInPlace(updatedPlayingItem, playingItem);
+				if (bufferingItem && updatedBufferingItem !== updatedPlayingItem) this.trimInPlace(updatedBufferingItem, bufferingItem);
 				this.checkBuffer();
 			}
 		};
@@ -19009,45 +19643,48 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	}
 	registerListeners() {
 		const hls = this.hls;
-		hls.on(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
-		hls.on(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
-		hls.on(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
-		hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.on(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
-		hls.on(Events.AUDIO_TRACK_SWITCHING, this.onAudioTrackSwitching, this);
-		hls.on(Events.AUDIO_TRACK_UPDATED, this.onAudioTrackUpdated, this);
-		hls.on(Events.SUBTITLE_TRACK_SWITCH, this.onSubtitleTrackSwitch, this);
-		hls.on(Events.SUBTITLE_TRACK_UPDATED, this.onSubtitleTrackUpdated, this);
-		hls.on(Events.EVENT_CUE_ENTER, this.onInterstitialCueEnter, this);
-		hls.on(Events.ASSET_LIST_LOADED, this.onAssetListLoaded, this);
-		hls.on(Events.BUFFER_APPENDED, this.onBufferAppended, this);
-		hls.on(Events.BUFFER_FLUSHED, this.onBufferFlushed, this);
-		hls.on(Events.BUFFERED_TO_END, this.onBufferedToEnd, this);
-		hls.on(Events.MEDIA_ENDED, this.onMediaEnded, this);
-		hls.on(Events.ERROR, this.onError, this);
-		hls.on(Events.DESTROYING, this.onDestroying, this);
+		if (hls) {
+			hls.on(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
+			hls.on(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
+			hls.on(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
+			hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.on(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
+			hls.on(Events.AUDIO_TRACK_SWITCHING, this.onAudioTrackSwitching, this);
+			hls.on(Events.AUDIO_TRACK_UPDATED, this.onAudioTrackUpdated, this);
+			hls.on(Events.SUBTITLE_TRACK_SWITCH, this.onSubtitleTrackSwitch, this);
+			hls.on(Events.SUBTITLE_TRACK_UPDATED, this.onSubtitleTrackUpdated, this);
+			hls.on(Events.EVENT_CUE_ENTER, this.onInterstitialCueEnter, this);
+			hls.on(Events.ASSET_LIST_LOADED, this.onAssetListLoaded, this);
+			hls.on(Events.BUFFER_APPENDED, this.onBufferAppended, this);
+			hls.on(Events.BUFFER_FLUSHED, this.onBufferFlushed, this);
+			hls.on(Events.BUFFERED_TO_END, this.onBufferedToEnd, this);
+			hls.on(Events.MEDIA_ENDED, this.onMediaEnded, this);
+			hls.on(Events.ERROR, this.onError, this);
+			hls.on(Events.DESTROYING, this.onDestroying, this);
+		}
 	}
 	unregisterListeners() {
 		const hls = this.hls;
-		if (!hls) return;
-		hls.off(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
-		hls.off(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
-		hls.off(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
-		hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.off(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
-		hls.off(Events.AUDIO_TRACK_SWITCHING, this.onAudioTrackSwitching, this);
-		hls.off(Events.AUDIO_TRACK_UPDATED, this.onAudioTrackUpdated, this);
-		hls.off(Events.SUBTITLE_TRACK_SWITCH, this.onSubtitleTrackSwitch, this);
-		hls.off(Events.SUBTITLE_TRACK_UPDATED, this.onSubtitleTrackUpdated, this);
-		hls.off(Events.EVENT_CUE_ENTER, this.onInterstitialCueEnter, this);
-		hls.off(Events.ASSET_LIST_LOADED, this.onAssetListLoaded, this);
-		hls.off(Events.BUFFER_CODECS, this.onBufferCodecs, this);
-		hls.off(Events.BUFFER_APPENDED, this.onBufferAppended, this);
-		hls.off(Events.BUFFER_FLUSHED, this.onBufferFlushed, this);
-		hls.off(Events.BUFFERED_TO_END, this.onBufferedToEnd, this);
-		hls.off(Events.MEDIA_ENDED, this.onMediaEnded, this);
-		hls.off(Events.ERROR, this.onError, this);
-		hls.off(Events.DESTROYING, this.onDestroying, this);
+		if (hls) {
+			hls.off(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
+			hls.off(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
+			hls.off(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
+			hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.off(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
+			hls.off(Events.AUDIO_TRACK_SWITCHING, this.onAudioTrackSwitching, this);
+			hls.off(Events.AUDIO_TRACK_UPDATED, this.onAudioTrackUpdated, this);
+			hls.off(Events.SUBTITLE_TRACK_SWITCH, this.onSubtitleTrackSwitch, this);
+			hls.off(Events.SUBTITLE_TRACK_UPDATED, this.onSubtitleTrackUpdated, this);
+			hls.off(Events.EVENT_CUE_ENTER, this.onInterstitialCueEnter, this);
+			hls.off(Events.ASSET_LIST_LOADED, this.onAssetListLoaded, this);
+			hls.off(Events.BUFFER_CODECS, this.onBufferCodecs, this);
+			hls.off(Events.BUFFER_APPENDED, this.onBufferAppended, this);
+			hls.off(Events.BUFFER_FLUSHED, this.onBufferFlushed, this);
+			hls.off(Events.BUFFERED_TO_END, this.onBufferedToEnd, this);
+			hls.off(Events.MEDIA_ENDED, this.onMediaEnded, this);
+			hls.off(Events.ERROR, this.onError, this);
+			hls.off(Events.DESTROYING, this.onDestroying, this);
+		}
 	}
 	startLoad() {
 		this.resumeBuffering();
@@ -19070,8 +19707,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		this.emptyPlayerQueue();
 		this.clearScheduleState();
 		if (this.schedule) this.schedule.destroy();
-		this.media = this.detachedData = this.mediaSelection = this.requiredTracks = this.altSelection = this.manager = null;
-		this.hls = this.HlsPlayerClass = this.schedule = this.log = null;
+		this.media = this.detachedData = this.mediaSelection = this.requiredTracks = this.altSelection = this.schedule = this.manager = null;
+		this.hls = this.HlsPlayerClass = this.log = null;
 		this.assetListLoader = null;
 		this.onPlay = this.onPause = this.onSeeking = this.onTimeupdate = null;
 		this.onScheduleUpdate = null;
@@ -19105,6 +19742,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 	}
 	clearScheduleState() {
+		this.log(`clear schedule state`);
 		this.playingItem = this.bufferingItem = this.waitingItem = this.endedItem = this.playingAsset = this.endedAsset = this.bufferingAsset = null;
 	}
 	onMediaDetaching(event, data) {
@@ -19116,6 +19754,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		if (this.detachedData) {
 			const player = this.getBufferingPlayer();
 			if (player) {
+				this.log(`Removing schedule state for detachedData and ${player}`);
 				this.playingAsset = this.endedAsset = this.bufferingAsset = this.bufferingItem = this.waitingItem = this.detachedData = null;
 				player.detachMedia();
 			}
@@ -19123,240 +19762,245 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 	}
 	get interstitialsManager() {
-		if (!this.manager) {
-			if (!this.hls) return null;
-			const c = this;
-			const effectiveBufferingItem = () => c.bufferingItem || c.waitingItem;
-			const getAssetPlayer = (asset) => asset ? c.getAssetPlayer(asset.identifier) : asset;
-			const getMappedTime = (item, timelineType, asset, controllerField, assetPlayerField) => {
-				if (item) {
-					let time = item[timelineType].start;
-					const interstitial = item.event;
-					if (interstitial) {
-						if (timelineType === "playout" || interstitial.timelineOccupancy !== TimelineOccupancy.Point) {
-							const assetPlayer = getAssetPlayer(asset);
-							if ((assetPlayer == null ? void 0 : assetPlayer.interstitial) === interstitial) time += assetPlayer.assetItem.startOffset + assetPlayer[assetPlayerField];
-						}
-					} else {
-						const value = controllerField === "bufferedPos" ? getBufferedEnd() : c[controllerField];
-						time += value - item.start;
+		if (!this.hls) return null;
+		if (this.manager) return this.manager;
+		const c = this;
+		const effectiveBufferingItem = () => c.bufferingItem || c.waitingItem;
+		const getAssetPlayer = (asset) => asset ? c.getAssetPlayer(asset.identifier) : asset;
+		const getMappedTime = (item, timelineType, asset, controllerField, assetPlayerField) => {
+			if (item) {
+				let time = item[timelineType].start;
+				const interstitial = item.event;
+				if (interstitial) {
+					if (timelineType === "playout" || interstitial.timelineOccupancy !== TimelineOccupancy.Point) {
+						const assetPlayer = getAssetPlayer(asset);
+						if ((assetPlayer == null ? void 0 : assetPlayer.interstitial) === interstitial) time += assetPlayer.assetItem.startOffset + assetPlayer[assetPlayerField];
 					}
-					return time;
+				} else {
+					const value = controllerField === "bufferedPos" ? getBufferedEnd() : c[controllerField];
+					time += value - item.start;
 				}
-				return 0;
-			};
-			const findMappedTime = (primaryTime, timelineType) => {
-				if (primaryTime !== 0 && timelineType !== "primary" && c.schedule.length) {
-					var _c$schedule$items;
-					const index = c.schedule.findItemIndexAtTime(primaryTime);
-					const item = (_c$schedule$items = c.schedule.items) == null ? void 0 : _c$schedule$items[index];
-					if (item) return primaryTime + (item[timelineType].start - item.start);
+				return time;
+			}
+			return 0;
+		};
+		const findMappedTime = (primaryTime, timelineType) => {
+			var _c$schedule;
+			if (primaryTime !== 0 && timelineType !== "primary" && (_c$schedule = c.schedule) != null && _c$schedule.length) {
+				var _c$schedule$items;
+				const index = c.schedule.findItemIndexAtTime(primaryTime);
+				const item = (_c$schedule$items = c.schedule.items) == null ? void 0 : _c$schedule$items[index];
+				if (item) return primaryTime + (item[timelineType].start - item.start);
+			}
+			return primaryTime;
+		};
+		const getBufferedEnd = () => {
+			const value = c.bufferedPos;
+			if (value === Number.MAX_VALUE) return getMappedDuration("primary");
+			return Math.max(value, 0);
+		};
+		const getMappedDuration = (timelineType) => {
+			var _c$primaryDetails, _c$schedule2;
+			if ((_c$primaryDetails = c.primaryDetails) != null && _c$primaryDetails.live) return c.primaryDetails.edge;
+			return ((_c$schedule2 = c.schedule) == null ? void 0 : _c$schedule2.durations[timelineType]) || 0;
+		};
+		const seekTo = (time, timelineType) => {
+			var _item$event, _c$schedule$items2;
+			const item = c.effectivePlayingItem;
+			if (item != null && (_item$event = item.event) != null && _item$event.restrictions.skip || !c.schedule) return;
+			c.log(`seek to ${time} "${timelineType}"`);
+			const playingItem = c.effectivePlayingItem;
+			const targetIndex = c.schedule.findItemIndexAtTime(time, timelineType);
+			const targetItem = (_c$schedule$items2 = c.schedule.items) == null ? void 0 : _c$schedule$items2[targetIndex];
+			const bufferingPlayer = c.getBufferingPlayer();
+			const bufferingInterstitial = bufferingPlayer == null ? void 0 : bufferingPlayer.interstitial;
+			const appendInPlace = bufferingInterstitial == null ? void 0 : bufferingInterstitial.appendInPlace;
+			const seekInItem = playingItem && c.itemsMatch(playingItem, targetItem);
+			if (playingItem && (appendInPlace || seekInItem)) {
+				const assetPlayer = getAssetPlayer(c.playingAsset);
+				const media = (assetPlayer == null ? void 0 : assetPlayer.media) || c.primaryMedia;
+				if (media) {
+					const currentTime = timelineType === "primary" ? media.currentTime : getMappedTime(playingItem, timelineType, c.playingAsset, "timelinePos", "currentTime");
+					const diff = time - currentTime;
+					const seekToTime = (appendInPlace ? currentTime : media.currentTime) + diff;
+					if (seekToTime >= 0 && (!assetPlayer || appendInPlace || seekToTime <= assetPlayer.duration)) {
+						media.currentTime = seekToTime;
+						return;
+					}
 				}
-				return primaryTime;
-			};
-			const getBufferedEnd = () => {
-				const value = c.bufferedPos;
-				if (value === Number.MAX_VALUE) return getMappedDuration("primary");
-				return Math.max(value, 0);
-			};
-			const getMappedDuration = (timelineType) => {
-				var _c$primaryDetails;
-				if ((_c$primaryDetails = c.primaryDetails) != null && _c$primaryDetails.live) return c.primaryDetails.edge;
-				return c.schedule.durations[timelineType];
-			};
-			const seekTo = (time, timelineType) => {
-				var _item$event, _c$schedule$items2;
-				const item = c.effectivePlayingItem;
-				if (item != null && (_item$event = item.event) != null && _item$event.restrictions.skip) return;
-				c.log(`seek to ${time} "${timelineType}"`);
-				const playingItem = c.effectivePlayingItem;
-				const targetIndex = c.schedule.findItemIndexAtTime(time, timelineType);
-				const targetItem = (_c$schedule$items2 = c.schedule.items) == null ? void 0 : _c$schedule$items2[targetIndex];
-				const bufferingPlayer = c.getBufferingPlayer();
-				const bufferingInterstitial = bufferingPlayer == null ? void 0 : bufferingPlayer.interstitial;
-				const appendInPlace = bufferingInterstitial == null ? void 0 : bufferingInterstitial.appendInPlace;
-				const seekInItem = playingItem && c.itemsMatch(playingItem, targetItem);
-				if (playingItem && (appendInPlace || seekInItem)) {
-					const assetPlayer = getAssetPlayer(c.playingAsset);
-					const media = (assetPlayer == null ? void 0 : assetPlayer.media) || c.primaryMedia;
-					if (media) {
-						const currentTime = timelineType === "primary" ? media.currentTime : getMappedTime(playingItem, timelineType, c.playingAsset, "timelinePos", "currentTime");
-						const diff = time - currentTime;
-						const seekToTime = (appendInPlace ? currentTime : media.currentTime) + diff;
-						if (seekToTime >= 0 && (!assetPlayer || appendInPlace || seekToTime <= assetPlayer.duration)) {
-							media.currentTime = seekToTime;
+			}
+			if (targetItem) {
+				let seekToTime = time;
+				if (timelineType !== "primary") {
+					const diff = time - targetItem[timelineType].start;
+					seekToTime = targetItem.start + diff;
+				}
+				const targetIsPrimary = !c.isInterstitial(targetItem);
+				if ((!c.isInterstitial(playingItem) || playingItem.event.appendInPlace) && (targetIsPrimary || targetItem.event.appendInPlace)) {
+					const media = c.media || (appendInPlace ? bufferingPlayer == null ? void 0 : bufferingPlayer.media : null);
+					if (media) media.currentTime = seekToTime;
+				} else if (playingItem) {
+					const playingIndex = c.findItemIndex(playingItem);
+					if (targetIndex > playingIndex) {
+						const jumpIndex = c.schedule.findJumpRestrictedIndex(playingIndex + 1, targetIndex);
+						if (jumpIndex > playingIndex) {
+							c.setSchedulePosition(jumpIndex);
 							return;
 						}
 					}
-				}
-				if (targetItem) {
-					let seekToTime = time;
-					if (timelineType !== "primary") {
-						const diff = time - targetItem[timelineType].start;
-						seekToTime = targetItem.start + diff;
-					}
-					const targetIsPrimary = !c.isInterstitial(targetItem);
-					if ((!c.isInterstitial(playingItem) || playingItem.event.appendInPlace) && (targetIsPrimary || targetItem.event.appendInPlace)) {
-						const media = c.media || (appendInPlace ? bufferingPlayer == null ? void 0 : bufferingPlayer.media : null);
-						if (media) media.currentTime = seekToTime;
-					} else if (playingItem) {
-						const playingIndex = c.findItemIndex(playingItem);
-						if (targetIndex > playingIndex) {
-							const jumpIndex = c.schedule.findJumpRestrictedIndex(playingIndex + 1, targetIndex);
-							if (jumpIndex > playingIndex) {
-								c.setSchedulePosition(jumpIndex);
-								return;
+					let assetIndex = 0;
+					if (targetIsPrimary) {
+						c.timelinePos = seekToTime;
+						c.checkBuffer();
+					} else {
+						const assetList = targetItem.event.assetList;
+						const eventTime = time - (targetItem[timelineType] || targetItem).start;
+						for (let i = assetList.length; i--;) {
+							const asset = assetList[i];
+							if (asset.duration && eventTime >= asset.startOffset && eventTime < asset.startOffset + asset.duration) {
+								assetIndex = i;
+								break;
 							}
 						}
-						let assetIndex = 0;
-						if (targetIsPrimary) {
-							c.timelinePos = seekToTime;
-							c.checkBuffer();
-						} else {
-							var _targetItem$event;
-							const assetList = targetItem == null ? void 0 : (_targetItem$event = targetItem.event) == null ? void 0 : _targetItem$event.assetList;
-							if (assetList) {
-								const eventTime = time - (targetItem[timelineType] || targetItem).start;
-								for (let i = assetList.length; i--;) {
-									const asset = assetList[i];
-									if (asset.duration && eventTime >= asset.startOffset && eventTime < asset.startOffset + asset.duration) {
-										assetIndex = i;
-										break;
-									}
-								}
-							}
-						}
-						c.setSchedulePosition(targetIndex, assetIndex);
 					}
+					c.setSchedulePosition(targetIndex, assetIndex);
 				}
-			};
-			const getActiveInterstitial = () => {
+			}
+		};
+		const getActiveInterstitial = () => {
+			const playingItem = c.effectivePlayingItem;
+			if (c.isInterstitial(playingItem)) return playingItem;
+			const bufferingItem = effectiveBufferingItem();
+			if (c.isInterstitial(bufferingItem)) return bufferingItem;
+			return null;
+		};
+		const interstitialPlayer = {
+			get bufferedEnd() {
+				const interstitialItem = effectiveBufferingItem();
+				const bufferingItem = c.bufferingItem;
+				if (bufferingItem && bufferingItem === interstitialItem) {
+					var _c$bufferingAsset;
+					return getMappedTime(bufferingItem, "playout", c.bufferingAsset, "bufferedPos", "bufferedEnd") - bufferingItem.playout.start || ((_c$bufferingAsset = c.bufferingAsset) == null ? void 0 : _c$bufferingAsset.startOffset) || 0;
+				}
+				return 0;
+			},
+			get currentTime() {
+				const interstitialItem = getActiveInterstitial();
 				const playingItem = c.effectivePlayingItem;
-				if (c.isInterstitial(playingItem)) return playingItem;
-				const bufferingItem = effectiveBufferingItem();
-				if (c.isInterstitial(bufferingItem)) return bufferingItem;
+				if (playingItem && playingItem === interstitialItem) return getMappedTime(playingItem, "playout", c.effectivePlayingAsset, "timelinePos", "currentTime") - playingItem.playout.start;
+				return 0;
+			},
+			set currentTime(time) {
+				const interstitialItem = getActiveInterstitial();
+				const playingItem = c.effectivePlayingItem;
+				if (playingItem && playingItem === interstitialItem) seekTo(time + playingItem.playout.start, "playout");
+			},
+			get duration() {
+				const interstitialItem = getActiveInterstitial();
+				if (interstitialItem) return interstitialItem.playout.end - interstitialItem.playout.start;
+				return 0;
+			},
+			get assetPlayers() {
+				var _getActiveInterstitia;
+				const assetList = (_getActiveInterstitia = getActiveInterstitial()) == null ? void 0 : _getActiveInterstitia.event.assetList;
+				if (assetList) return assetList.map((asset) => c.getAssetPlayer(asset.identifier));
+				return [];
+			},
+			get playingIndex() {
+				var _getActiveInterstitia2;
+				const interstitial = (_getActiveInterstitia2 = getActiveInterstitial()) == null ? void 0 : _getActiveInterstitia2.event;
+				if (interstitial && c.effectivePlayingAsset) return interstitial.findAssetIndex(c.effectivePlayingAsset);
+				return -1;
+			},
+			get scheduleItem() {
+				return getActiveInterstitial();
+			}
+		};
+		return this.manager = {
+			get events() {
+				var _c$schedule3;
+				return ((_c$schedule3 = c.schedule) == null || (_c$schedule3 = _c$schedule3.events) == null ? void 0 : _c$schedule3.slice(0)) || [];
+			},
+			get schedule() {
+				var _c$schedule4;
+				return ((_c$schedule4 = c.schedule) == null || (_c$schedule4 = _c$schedule4.items) == null ? void 0 : _c$schedule4.slice(0)) || [];
+			},
+			get interstitialPlayer() {
+				if (getActiveInterstitial()) return interstitialPlayer;
 				return null;
-			};
-			const interstitialPlayer = {
+			},
+			get playerQueue() {
+				return c.playerQueue.slice(0);
+			},
+			get bufferingAsset() {
+				return c.bufferingAsset;
+			},
+			get bufferingItem() {
+				return effectiveBufferingItem();
+			},
+			get bufferingIndex() {
+				const item = effectiveBufferingItem();
+				return c.findItemIndex(item);
+			},
+			get playingAsset() {
+				return c.effectivePlayingAsset;
+			},
+			get playingItem() {
+				return c.effectivePlayingItem;
+			},
+			get playingIndex() {
+				const item = c.effectivePlayingItem;
+				return c.findItemIndex(item);
+			},
+			primary: {
+				get bufferedEnd() {
+					return getBufferedEnd();
+				},
 				get currentTime() {
-					const interstitialItem = getActiveInterstitial();
-					const playingItem = c.effectivePlayingItem;
-					if (playingItem && playingItem === interstitialItem) return getMappedTime(playingItem, "playout", c.effectivePlayingAsset, "timelinePos", "currentTime") - playingItem.playout.start;
-					return 0;
+					const timelinePos = c.timelinePos;
+					return timelinePos > 0 ? timelinePos : 0;
 				},
 				set currentTime(time) {
-					const interstitialItem = getActiveInterstitial();
-					const playingItem = c.effectivePlayingItem;
-					if (playingItem && playingItem === interstitialItem) seekTo(time + playingItem.playout.start, "playout");
+					seekTo(time, "primary");
 				},
 				get duration() {
-					const interstitialItem = getActiveInterstitial();
-					if (interstitialItem) return interstitialItem.playout.end - interstitialItem.playout.start;
-					return 0;
+					return getMappedDuration("primary");
 				},
-				get assetPlayers() {
-					var _getActiveInterstitia;
-					const assetList = (_getActiveInterstitia = getActiveInterstitial()) == null ? void 0 : _getActiveInterstitia.event.assetList;
-					if (assetList) return assetList.map((asset) => c.getAssetPlayer(asset.identifier));
-					return [];
-				},
-				get playingIndex() {
-					var _getActiveInterstitia2;
-					const interstitial = (_getActiveInterstitia2 = getActiveInterstitial()) == null ? void 0 : _getActiveInterstitia2.event;
-					if (interstitial && c.effectivePlayingAsset) return interstitial.findAssetIndex(c.effectivePlayingAsset);
-					return -1;
-				},
-				get scheduleItem() {
-					return getActiveInterstitial();
+				get seekableStart() {
+					var _c$primaryDetails2;
+					return ((_c$primaryDetails2 = c.primaryDetails) == null ? void 0 : _c$primaryDetails2.fragmentStart) || 0;
 				}
-			};
-			this.manager = {
-				get events() {
-					var _c$schedule, _c$schedule$events;
-					return ((_c$schedule = c.schedule) == null ? void 0 : (_c$schedule$events = _c$schedule.events) == null ? void 0 : _c$schedule$events.slice(0)) || [];
+			},
+			integrated: {
+				get bufferedEnd() {
+					return getMappedTime(effectiveBufferingItem(), "integrated", c.bufferingAsset, "bufferedPos", "bufferedEnd");
 				},
-				get schedule() {
-					var _c$schedule2, _c$schedule2$items;
-					return ((_c$schedule2 = c.schedule) == null ? void 0 : (_c$schedule2$items = _c$schedule2.items) == null ? void 0 : _c$schedule2$items.slice(0)) || [];
+				get currentTime() {
+					return getMappedTime(c.effectivePlayingItem, "integrated", c.effectivePlayingAsset, "timelinePos", "currentTime");
 				},
-				get interstitialPlayer() {
-					if (getActiveInterstitial()) return interstitialPlayer;
-					return null;
+				set currentTime(time) {
+					seekTo(time, "integrated");
 				},
-				get playerQueue() {
-					return c.playerQueue.slice(0);
+				get duration() {
+					return getMappedDuration("integrated");
 				},
-				get bufferingAsset() {
-					return c.bufferingAsset;
-				},
-				get bufferingItem() {
-					return effectiveBufferingItem();
-				},
-				get bufferingIndex() {
-					const item = effectiveBufferingItem();
-					return c.findItemIndex(item);
-				},
-				get playingAsset() {
-					return c.effectivePlayingAsset;
-				},
-				get playingItem() {
-					return c.effectivePlayingItem;
-				},
-				get playingIndex() {
-					const item = c.effectivePlayingItem;
-					return c.findItemIndex(item);
-				},
-				primary: {
-					get bufferedEnd() {
-						return getBufferedEnd();
-					},
-					get currentTime() {
-						const timelinePos = c.timelinePos;
-						return timelinePos > 0 ? timelinePos : 0;
-					},
-					set currentTime(time) {
-						seekTo(time, "primary");
-					},
-					get duration() {
-						return getMappedDuration("primary");
-					},
-					get seekableStart() {
-						var _c$primaryDetails2;
-						return ((_c$primaryDetails2 = c.primaryDetails) == null ? void 0 : _c$primaryDetails2.fragmentStart) || 0;
-					}
-				},
-				integrated: {
-					get bufferedEnd() {
-						return getMappedTime(effectiveBufferingItem(), "integrated", c.bufferingAsset, "bufferedPos", "bufferedEnd");
-					},
-					get currentTime() {
-						return getMappedTime(c.effectivePlayingItem, "integrated", c.effectivePlayingAsset, "timelinePos", "currentTime");
-					},
-					set currentTime(time) {
-						seekTo(time, "integrated");
-					},
-					get duration() {
-						return getMappedDuration("integrated");
-					},
-					get seekableStart() {
-						var _c$primaryDetails3;
-						return findMappedTime(((_c$primaryDetails3 = c.primaryDetails) == null ? void 0 : _c$primaryDetails3.fragmentStart) || 0, "integrated");
-					}
-				},
-				skip: () => {
-					const item = c.effectivePlayingItem;
-					const event = item == null ? void 0 : item.event;
-					if (event && !event.restrictions.skip) {
-						const index = c.findItemIndex(item);
-						if (event.appendInPlace) {
-							const time = item.playout.start + item.event.duration;
-							seekTo(time + .001, "playout");
-						} else c.advanceAfterAssetEnded(event, index, Infinity);
-					}
+				get seekableStart() {
+					var _c$primaryDetails3;
+					return findMappedTime(((_c$primaryDetails3 = c.primaryDetails) == null ? void 0 : _c$primaryDetails3.fragmentStart) || 0, "integrated");
 				}
-			};
-		}
-		return this.manager;
+			},
+			skip: () => {
+				const item = c.effectivePlayingItem;
+				const event = item == null ? void 0 : item.event;
+				if (event && !event.restrictions.skip) {
+					const index = c.findItemIndex(item);
+					if (event.appendInPlace) {
+						const time = item.playout.start + item.event.duration;
+						seekTo(time + .001, "playout");
+					} else c.advanceAfterAssetEnded(event, index, Infinity);
+				}
+			}
+		};
 	}
 	get effectivePlayingItem() {
 		return this.waitingItem || this.playingItem || this.endedItem;
@@ -19375,12 +20019,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		return this.effectivePlayingItem !== null;
 	}
 	get currentTime() {
-		var _this$bufferingItem, _this$bufferingItem$e, _media;
+		var _this$bufferingItem, _media;
 		if (this.mediaSelection === null) return;
 		const queuedForPlayback = this.waitingItem || this.playingItem;
 		if (this.isInterstitial(queuedForPlayback) && !queuedForPlayback.event.appendInPlace) return;
 		let media = this.media;
-		if (!media && (_this$bufferingItem = this.bufferingItem) != null && (_this$bufferingItem$e = _this$bufferingItem.event) != null && _this$bufferingItem$e.appendInPlace) media = this.primaryMedia;
+		if (!media && (_this$bufferingItem = this.bufferingItem) != null && (_this$bufferingItem = _this$bufferingItem.event) != null && _this$bufferingItem.appendInPlace) media = this.primaryMedia;
 		const currentTime = (_media = media) == null ? void 0 : _media.currentTime;
 		if (currentTime === void 0 || !isFiniteNumber(currentTime)) return;
 		return currentTime;
@@ -19454,11 +20098,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 		const transferring = attachMediaSourceData && "mediaSource" in attachMediaSourceData && ((_attachMediaSourceDat = attachMediaSourceData.mediaSource) == null ? void 0 : _attachMediaSourceDat.readyState) !== "closed";
 		const dataToAttach = transferring && attachMediaSourceData ? attachMediaSourceData : media;
-		this.log(`${transferring ? "transfering MediaSource" : "attaching media"} to ${isAssetPlayer ? player : "Primary"} from ${logFromSource}`);
-		if (dataToAttach === attachMediaSourceData) {
-			const isAssetAtEndOfSchedule = isAssetPlayer && player.assetId === this.schedule.assetIdAtEnd;
+		this.log(`${transferring ? "transfering MediaSource" : "attaching media"} to ${isAssetPlayer ? player : "Primary"} from ${logFromSource} (media.currentTime: ${media.currentTime})`);
+		const schedule = this.schedule;
+		if (dataToAttach === attachMediaSourceData && schedule) {
+			const isAssetAtEndOfSchedule = isAssetPlayer && player.assetId === schedule.assetIdAtEnd;
 			dataToAttach.overrides = {
-				duration: this.schedule.duration,
+				duration: schedule.duration,
 				endOfStream: !isAssetPlayer || isAssetAtEndOfSchedule,
 				cueRemoval: !isAssetPlayer
 			};
@@ -19470,7 +20115,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	}
 	checkStart() {
 		const schedule = this.schedule;
-		const interstitialEvents = schedule.events;
+		const interstitialEvents = schedule == null ? void 0 : schedule.events;
 		if (!interstitialEvents || this.playbackDisabled || !this.media) return;
 		if (this.bufferedPos === -1) this.bufferedPos = 0;
 		const timelinePos = this.timelinePos;
@@ -19478,23 +20123,43 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		if (timelinePos === -1) {
 			const startPosition = this.hls.startPosition;
 			this.timelinePos = startPosition;
-			if (interstitialEvents.length && interstitialEvents[0].cue.pre) {
+			if (interstitialEvents.length === 0) this.setSchedulePosition(0);
+			else if (interstitialEvents[0].cue.pre) {
+				this.log(timelineMessage("checkStart (preroll)", startPosition));
 				const index = schedule.findEventIndex(interstitialEvents[0].identifier);
 				this.setSchedulePosition(index);
 			} else if (startPosition >= 0 || !this.primaryLive) {
+				this.log(timelineMessage("checkStart", startPosition));
 				const start = this.timelinePos = startPosition > 0 ? startPosition : 0;
 				const index = schedule.findItemIndexAtTime(start);
 				this.setSchedulePosition(index);
-			}
+			} else if (this.hls.liveSyncPosition === 0) this.setSchedulePosition(0);
+			else this.log("[checkStart] waiting for live start");
 		} else if (effectivePlayingItem && !this.playingItem) {
+			this.log(timelineMessage("checkStart (playing item)", effectivePlayingItem.start));
 			const index = schedule.findItemIndex(effectivePlayingItem);
 			this.setSchedulePosition(index);
 		}
 	}
+	advanceAssetBuffering(item, assetItem) {
+		const interstitial = item.event;
+		const nextAssetIndex = getNextAssetIndex(interstitial, interstitial.findAssetIndex(assetItem));
+		if (!interstitial.isAssetPastPlayoutLimit(nextAssetIndex)) this.bufferedToEvent(item, nextAssetIndex);
+		else if (this.schedule) {
+			var _this$schedule$items;
+			const nextItem = (_this$schedule$items = this.schedule.items) == null ? void 0 : _this$schedule$items[this.findItemIndex(item) + 1];
+			if (nextItem) this.bufferedToItem(nextItem);
+		}
+	}
 	advanceAfterAssetEnded(interstitial, index, assetListIndex) {
 		const nextAssetIndex = getNextAssetIndex(interstitial, assetListIndex);
-		if (!interstitial.isAssetPastPlayoutLimit(nextAssetIndex)) this.setSchedulePosition(index, nextAssetIndex);
-		else {
+		if (!interstitial.isAssetPastPlayoutLimit(nextAssetIndex)) {
+			if (interstitial.appendInPlace) {
+				const assetItem = interstitial.assetList[nextAssetIndex];
+				if (assetItem) this.advanceInPlace(assetItem.timelineStart);
+			}
+			this.setSchedulePosition(index, nextAssetIndex);
+		} else if (this.schedule) {
 			const scheduleItems = this.schedule.items;
 			if (scheduleItems) {
 				const nextIndex = index + 1;
@@ -19504,8 +20169,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 				}
 				const resumptionTime = interstitial.resumeTime;
 				if (this.timelinePos < resumptionTime) {
+					this.log(timelineMessage("advanceAfterAssetEnded", resumptionTime));
 					this.timelinePos = resumptionTime;
-					this.checkBuffer();
+					if (interstitial.appendInPlace) this.advanceInPlace(resumptionTime);
+					this.checkBuffer(this.bufferedPos < resumptionTime);
 				}
 				this.setSchedulePosition(nextIndex);
 			}
@@ -19513,6 +20180,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	}
 	setScheduleToAssetAtTime(time, playingAsset) {
 		const schedule = this.schedule;
+		if (!schedule) return;
 		const parentIdentifier = playingAsset.parentIdentifier;
 		const interstitial = schedule.getEvent(parentIdentifier);
 		if (interstitial) {
@@ -19522,19 +20190,19 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 	}
 	setSchedulePosition(index, assetListIndex) {
-		const scheduleItems = this.schedule.items;
+		var _this$schedule2;
+		const scheduleItems = (_this$schedule2 = this.schedule) == null ? void 0 : _this$schedule2.items;
 		if (!scheduleItems || this.playbackDisabled) return;
-		this.log(`setSchedulePosition ${index}, ${assetListIndex}`);
 		const scheduledItem = index >= 0 ? scheduleItems[index] : null;
-		const currentItem = this.playingItem;
+		this.log(`setSchedulePosition ${index}, ${assetListIndex} (${scheduledItem ? segmentToString(scheduledItem) : scheduledItem}) pos: ${this.timelinePos}`);
+		const currentItem = this.waitingItem || this.playingItem;
 		const playingLastItem = this.playingLastItem;
 		if (this.isInterstitial(currentItem)) {
-			var _interstitial$assetLi;
 			const interstitial = currentItem.event;
 			const playingAsset = this.playingAsset;
 			const assetId = playingAsset == null ? void 0 : playingAsset.identifier;
 			const player = assetId ? this.getAssetPlayer(assetId) : null;
-			if (player && assetId && (!this.eventItemsMatch(currentItem, scheduledItem) || assetListIndex !== void 0 && assetId !== ((_interstitial$assetLi = interstitial.assetList) == null ? void 0 : _interstitial$assetLi[assetListIndex].identifier))) {
+			if (player && assetId && (!this.eventItemsMatch(currentItem, scheduledItem) || assetListIndex !== void 0 && assetId !== interstitial.assetList[assetListIndex].identifier)) {
 				var _this$detachedData3;
 				const playingAssetListIndex = interstitial.findAssetIndex(playingAsset);
 				this.log(`INTERSTITIAL_ASSET_ENDED ${playingAssetListIndex + 1}/${interstitial.assetList.length} ${eventAssetToString(playingAsset)}`);
@@ -19566,11 +20234,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 					scheduleIndex: index
 				});
 				if (interstitial.cue.once) {
+					var _this$schedule3;
 					this.updateSchedule();
-					const items = this.schedule.items;
-					if (scheduledItem && items) {
+					const updatedScheduleItems = (_this$schedule3 = this.schedule) == null ? void 0 : _this$schedule3.items;
+					if (scheduledItem && updatedScheduleItems) {
 						const updatedIndex = this.findItemIndex(scheduledItem);
-						this.advanceSchedule(updatedIndex, items, assetListIndex, currentItem, playingLastItem);
+						this.advanceSchedule(updatedIndex, updatedScheduleItems, assetListIndex, currentItem, playingLastItem);
 					}
 					return;
 				}
@@ -19579,21 +20248,23 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		this.advanceSchedule(index, scheduleItems, assetListIndex, currentItem, playingLastItem);
 	}
 	advanceSchedule(index, scheduleItems, assetListIndex, currentItem, playedLastItem) {
-		const scheduledItem = index >= 0 ? scheduleItems[index] : null;
+		const schedule = this.schedule;
+		if (!schedule) return;
+		const scheduledItem = scheduleItems[index] || null;
 		const media = this.primaryMedia;
 		const playerQueue = this.playerQueue;
 		if (playerQueue.length) playerQueue.forEach((player) => {
 			const interstitial = player.interstitial;
-			const queuedIndex = this.schedule.findEventIndex(interstitial.identifier);
+			const queuedIndex = schedule.findEventIndex(interstitial.identifier);
 			if (queuedIndex < index || queuedIndex > index + 1) this.clearInterstitial(interstitial, scheduledItem);
 		});
 		if (this.isInterstitial(scheduledItem)) {
 			this.timelinePos = Math.min(Math.max(this.timelinePos, scheduledItem.start), scheduledItem.end);
 			const interstitial = scheduledItem.event;
 			if (assetListIndex === void 0) {
-				assetListIndex = this.schedule.findAssetIndex(interstitial, this.timelinePos);
+				assetListIndex = schedule.findAssetIndex(interstitial, this.timelinePos);
 				const assetIndexCandidate = getNextAssetIndex(interstitial, assetListIndex - 1);
-				if (interstitial.isAssetPastPlayoutLimit(assetIndexCandidate)) {
+				if (interstitial.isAssetPastPlayoutLimit(assetIndexCandidate) || interstitial.appendInPlace && this.timelinePos === scheduledItem.end) {
 					this.advanceAfterAssetEnded(interstitial, index, assetListIndex);
 					return;
 				}
@@ -19627,9 +20298,6 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			this.playingItem = scheduledItem;
 			const assetItem = interstitial.assetList[assetListIndex];
 			if (!assetItem) {
-				const nextItem = scheduleItems[index + 1];
-				const _media2 = this.media;
-				if (nextItem && _media2 && !this.isInterstitial(nextItem) && _media2.currentTime < nextItem.start) _media2.currentTime = this.timelinePos = nextItem.start;
 				this.advanceAfterAssetEnded(interstitial, index, assetListIndex || 0);
 				return;
 			}
@@ -19638,34 +20306,35 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 				const assetListLength = interstitial.assetList.length;
 				this.warn(`asset ${assetListIndex + 1}/${assetListLength} player destroyed ${interstitial}`);
 				player = this.createAssetPlayer(interstitial, assetItem, assetListIndex);
+				player.loadSource();
 			}
 			if (!this.eventItemsMatch(scheduledItem, this.bufferingItem)) {
 				if (interstitial.appendInPlace && this.isAssetBuffered(assetItem)) return;
 			}
 			this.startAssetPlayer(player, assetListIndex, scheduleItems, index, media);
 			if (this.shouldPlay) playWithCatch(player.media);
-		} else if (scheduledItem !== null) {
+		} else if (scheduledItem) {
 			this.resumePrimary(scheduledItem, index, currentItem);
 			if (this.shouldPlay) playWithCatch(this.hls.media);
 		} else if (playedLastItem && this.isInterstitial(currentItem)) {
 			this.endedItem = null;
 			this.playingItem = currentItem;
-			if (!currentItem.event.appendInPlace) this.attachPrimary(this.schedule.durations.primary, null);
+			if (!currentItem.event.appendInPlace) this.attachPrimary(schedule.durations.primary, null);
 		}
 	}
 	get playbackDisabled() {
 		return this.hls.config.enableInterstitialPlayback === false;
 	}
 	get primaryDetails() {
-		var _this$mediaSelection, _this$mediaSelection$;
-		return (_this$mediaSelection = this.mediaSelection) == null ? void 0 : (_this$mediaSelection$ = _this$mediaSelection.main) == null ? void 0 : _this$mediaSelection$.details;
+		var _this$mediaSelection;
+		return (_this$mediaSelection = this.mediaSelection) == null ? void 0 : _this$mediaSelection.main.details;
 	}
 	get primaryLive() {
 		var _this$primaryDetails;
 		return !!((_this$primaryDetails = this.primaryDetails) != null && _this$primaryDetails.live);
 	}
 	resumePrimary(scheduledItem, index, fromItem) {
-		var _this$detachedData4;
+		var _this$detachedData4, _this$schedule4;
 		this.playingItem = scheduledItem;
 		this.playingAsset = this.endedAsset = null;
 		this.waitingItem = this.endedItem = null;
@@ -19675,12 +20344,13 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			let timelinePos = this.timelinePos;
 			if (timelinePos < scheduledItem.start || timelinePos >= scheduledItem.end) {
 				timelinePos = this.getPrimaryResumption(scheduledItem, index);
+				this.log(timelineMessage("resumePrimary", timelinePos));
 				this.timelinePos = timelinePos;
 			}
 			this.attachPrimary(timelinePos, scheduledItem);
 		}
 		if (!fromItem) return;
-		const scheduleItems = this.schedule.items;
+		const scheduleItems = (_this$schedule4 = this.schedule) == null ? void 0 : _this$schedule4.items;
 		if (!scheduleItems) return;
 		this.log(`INTERSTITIALS_PRIMARY_RESUMED ${segmentToString(scheduledItem)}`);
 		this.hls.trigger(Events.INTERSTITIALS_PRIMARY_RESUMED, {
@@ -19716,6 +20386,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			if (skipSeekToStartPosition) this.startLoadingPrimaryAt(timelinePos, skipSeekToStartPosition);
 		}
 		if (!skipSeekToStartPosition) {
+			this.log(timelineMessage("attachPrimary", timelinePos));
 			this.timelinePos = timelinePos;
 			this.startLoadingPrimaryAt(timelinePos, skipSeekToStartPosition);
 		}
@@ -19727,8 +20398,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		else if (!hls.bufferingEnabled) hls.resumeBuffering();
 	}
 	onManifestLoading() {
+		var _this$schedule5;
 		this.stopLoad();
-		this.schedule.reset();
+		(_this$schedule5 = this.schedule) == null || _this$schedule5.reset();
 		this.emptyPlayerQueue();
 		this.clearScheduleState();
 		this.shouldPlay = false;
@@ -19738,8 +20410,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		this.hls.on(Events.BUFFER_CODECS, this.onBufferCodecs, this);
 	}
 	onLevelUpdated(event, data) {
-		if (data.level === -1) return;
+		if (data.level === -1 || !this.schedule) return;
 		const main = this.hls.levels[data.level];
+		if (!main.details) return;
 		const currentSelection = _objectSpread2(_objectSpread2({}, this.mediaSelection || this.altSelection), {}, { main });
 		this.mediaSelection = currentSelection;
 		this.schedule.parseInterstitialDateRanges(currentSelection, this.hls.config.interstitialAppendInPlace);
@@ -19767,11 +20440,11 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	}
 	onAudioTrackSwitching(event, data) {
 		const audioOption = getBasicSelectionOption(data);
-		this.playerQueue.forEach((player) => player.hls.setAudioOption(data) || player.hls.setAudioOption(audioOption));
+		this.playerQueue.forEach(({ hls }) => hls && (hls.setAudioOption(data) || hls.setAudioOption(audioOption)));
 	}
 	onSubtitleTrackSwitch(event, data) {
 		const subtitleOption = getBasicSelectionOption(data);
-		this.playerQueue.forEach((player) => player.hls.setSubtitleOption(data) || data.id !== -1 && player.hls.setSubtitleOption(subtitleOption));
+		this.playerQueue.forEach(({ hls }) => hls && (hls.setSubtitleOption(data) || data.id !== -1 && hls.setSubtitleOption(subtitleOption)));
 	}
 	onBufferCodecs(event, data) {
 		const requiredTracks = data.tracks;
@@ -19789,14 +20462,15 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 	}
 	onBufferedToEnd(event) {
+		if (!this.schedule) return;
 		const interstitialEvents = this.schedule.events;
 		if (this.bufferedPos < Number.MAX_VALUE && interstitialEvents) {
 			for (let i = 0; i < interstitialEvents.length; i++) {
 				const interstitial = interstitialEvents[i];
 				if (interstitial.cue.post) {
-					var _this$schedule$items;
+					var _this$schedule$items2;
 					const scheduleIndex = this.schedule.findEventIndex(interstitial.identifier);
-					const item = (_this$schedule$items = this.schedule.items) == null ? void 0 : _this$schedule$items[scheduleIndex];
+					const item = (_this$schedule$items2 = this.schedule.items) == null ? void 0 : _this$schedule$items2[scheduleIndex];
 					if (this.isInterstitial(item) && this.eventItemsMatch(item, this.bufferingItem)) this.bufferedToItem(item, 0);
 					break;
 				}
@@ -19812,7 +20486,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		} else this.shouldPlay = false;
 	}
 	updateItem(previousItem, time) {
-		const items = this.schedule.items;
+		var _this$schedule6;
+		const items = (_this$schedule6 = this.schedule) == null ? void 0 : _this$schedule6.items;
 		if (previousItem && items) return items[this.findItemIndex(previousItem, time)] || null;
 		return null;
 	}
@@ -19824,7 +20499,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			const flushStart = updatedItem.end + .25;
 			const bufferInfo = BufferHelper.bufferInfo(this.primaryMedia, flushStart, 0);
 			if (bufferInfo.end > flushStart || (bufferInfo.nextStart || 0) > flushStart) {
-				this.attachPrimary(flushStart, null);
+				this.log(`trim buffered interstitial ${segmentToString(updatedItem)} (was ${segmentToString(itemBeforeUpdate)})`);
+				this.attachPrimary(flushStart, null, true);
 				this.flushFrontBuffer(flushStart);
 			}
 		}
@@ -19837,15 +20513,17 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		return !!b && (a === b || a.event.identifier === ((_b$event = b.event) == null ? void 0 : _b$event.identifier));
 	}
 	findItemIndex(item, time) {
-		return item ? this.schedule.findItemIndex(item, time) : -1;
+		return item && this.schedule ? this.schedule.findItemIndex(item, time) : -1;
 	}
-	updateSchedule() {
+	updateSchedule(forceUpdate = false) {
+		var _this$schedule7;
 		const mediaSelection = this.mediaSelection;
 		if (!mediaSelection) return;
-		this.schedule.updateSchedule(mediaSelection, []);
+		(_this$schedule7 = this.schedule) == null || _this$schedule7.updateSchedule(mediaSelection, [], forceUpdate);
 	}
 	checkBuffer(starved) {
-		const items = this.schedule.items;
+		var _this$schedule8;
+		const items = (_this$schedule8 = this.schedule) == null ? void 0 : _this$schedule8.items;
 		if (!items) return;
 		const bufferInfo = BufferHelper.bufferInfo(this.primaryMedia, this.timelinePos, 0);
 		if (starved) this.bufferedPos = this.timelinePos;
@@ -19855,7 +20533,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	updateBufferedPos(bufferEnd, items, bufferIsEmpty) {
 		const schedule = this.schedule;
 		const bufferingItem = this.bufferingItem;
-		if (this.bufferedPos > bufferEnd) return;
+		if (this.bufferedPos > bufferEnd || !schedule) return;
 		if (items.length === 1 && this.itemsMatch(items[0], bufferingItem)) {
 			this.bufferedPos = bufferEnd;
 			return;
@@ -19864,12 +20542,16 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		const playingIndex = this.findItemIndex(playingItem);
 		let bufferEndIndex = schedule.findItemIndexAtTime(bufferEnd);
 		if (this.bufferedPos < bufferEnd) {
-			var _nextItemToBuffer$eve, _bufferingItem$event;
+			var _nextItemToBuffer$eve;
 			const bufferingIndex = this.findItemIndex(bufferingItem);
 			const nextToBufferIndex = Math.min(bufferingIndex + 1, items.length - 1);
 			const nextItemToBuffer = items[nextToBufferIndex];
 			if (bufferEndIndex === -1 && bufferingItem && bufferEnd >= bufferingItem.end || (_nextItemToBuffer$eve = nextItemToBuffer.event) != null && _nextItemToBuffer$eve.appendInPlace && bufferEnd + .01 >= nextItemToBuffer.start) bufferEndIndex = nextToBufferIndex;
-			if (nextToBufferIndex - playingIndex > 1 && (bufferingItem == null ? void 0 : (_bufferingItem$event = bufferingItem.event) == null ? void 0 : _bufferingItem$event.appendInPlace) === false) return;
+			if (this.isInterstitial(bufferingItem)) {
+				const interstitial = bufferingItem.event;
+				if (nextToBufferIndex - playingIndex > 1 && interstitial.appendInPlace === false) return;
+				if (interstitial.assetList.length === 0 && interstitial.assetListLoader) return;
+			}
 			this.bufferedPos = bufferEnd;
 			if (bufferEndIndex > bufferingIndex && bufferEndIndex > playingIndex) this.bufferedToItem(nextItemToBuffer);
 			else {
@@ -19891,7 +20573,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	setBufferingItem(item) {
 		const bufferingLast = this.bufferingItem;
 		const schedule = this.schedule;
-		if (!this.itemsMatch(item, bufferingLast)) {
+		if (!this.itemsMatch(item, bufferingLast) && schedule) {
 			const { items, events } = schedule;
 			if (!items || !events) return bufferingLast;
 			const isInterstitial = this.isInterstitial(item);
@@ -19901,11 +20583,16 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			const timeRemaining = bufferingPlayer ? bufferingPlayer.remaining : bufferingLast ? bufferingLast.end - this.timelinePos : 0;
 			this.log(`INTERSTITIALS_BUFFERED_TO_BOUNDARY ${segmentToString(item)}` + (bufferingLast ? ` (${timeRemaining.toFixed(2)} remaining)` : ""));
 			if (!this.playbackDisabled) {
-				if (isInterstitial) item.event.assetList.forEach((asset) => {
-					const player = this.getAssetPlayer(asset.identifier);
-					if (player) player.resumeBuffering();
-				});
-				else {
+				if (isInterstitial) {
+					const bufferIndex = schedule.findAssetIndex(item.event, this.bufferedPos);
+					item.event.assetList.forEach((asset, i) => {
+						const player = this.getAssetPlayer(asset.identifier);
+						if (player) {
+							if (i === bufferIndex) player.loadSource();
+							player.resumeBuffering();
+						}
+					});
+				} else {
 					this.hls.resumeBuffering();
 					this.playerQueue.forEach((player) => player.pauseBuffering());
 				}
@@ -19944,9 +20631,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		if (neverLoaded || !playOnce) {
 			const player = this.preloadAssets(interstitial, assetListIndex);
 			if (player != null && player.interstitial.appendInPlace) {
-				const assetItem = interstitial.assetList[assetListIndex];
 				const media = this.primaryMedia;
-				if (assetItem && media) this.bufferAssetPlayer(player, media);
+				if (media) this.bufferAssetPlayer(player, media);
 			}
 		}
 	}
@@ -19960,7 +20646,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			if (interstitial.appendInPlace) {
 				var _playingItem$nextEven;
 				const playingItem = this.playingItem;
-				if (!this.isInterstitial(playingItem) && (playingItem == null ? void 0 : (_playingItem$nextEven = playingItem.nextEvent) == null ? void 0 : _playingItem$nextEven.identifier) === interstitial.identifier) this.flushFrontBuffer(timelineStart + .25);
+				if (!this.isInterstitial(playingItem) && (playingItem == null || (_playingItem$nextEven = playingItem.nextEvent) == null ? void 0 : _playingItem$nextEven.identifier) === interstitial.identifier) this.flushFrontBuffer(timelineStart + .25);
 			}
 			let hlsStartOffset;
 			let liveStartPosition = 0;
@@ -19978,11 +20664,16 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			if (assetListLoader) interstitial.assetListLoader = assetListLoader;
 		} else if (!playOnce && assetListLength) {
 			for (let i = assetListIndex; i < assetListLength; i++) {
-				const asset = interstitial.assetList[i];
-				const playerIndex = this.getAssetPlayerQueueIndex(asset.identifier);
-				if ((playerIndex === -1 || this.playerQueue[playerIndex].destroyed) && !asset.error) this.createAssetPlayer(interstitial, asset, i);
+				const _asset = interstitial.assetList[i];
+				const playerIndex = this.getAssetPlayerQueueIndex(_asset.identifier);
+				if ((playerIndex === -1 || this.playerQueue[playerIndex].destroyed) && !_asset.error) this.createAssetPlayer(interstitial, _asset, i);
 			}
-			return this.getAssetPlayer(interstitial.assetList[assetListIndex].identifier);
+			const asset = interstitial.assetList[assetListIndex];
+			if (asset) {
+				const player = this.getAssetPlayer(asset.identifier);
+				if (player) player.loadSource();
+				return player;
+			}
 		}
 		return null;
 	}
@@ -20047,6 +20738,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 		const assetId = assetItem.identifier;
 		const playerConfig = _objectSpread2(_objectSpread2({}, userConfig), {}, {
+			maxMaxBufferLength: Math.min(180, primary.config.maxMaxBufferLength),
 			autoStartLoad: true,
 			startFragPrefetch: true,
 			primarySessionId: primary.sessionId,
@@ -20070,8 +20762,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		const player = new HlsAssetPlayer(this.HlsPlayerClass, playerConfig, interstitial, assetItem);
 		this.playerQueue.push(player);
 		interstitial.assetList[assetListIndex] = assetItem;
+		let initialDuration = true;
 		const updateAssetPlayerDetails = (details) => {
 			if (details.live) {
+				var _this$schedule9;
 				const error = new Error(`Interstitials MUST be VOD assets ${interstitial}`);
 				const errorData = {
 					fatal: true,
@@ -20079,12 +20773,14 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 					details: ErrorDetails.INTERSTITIAL_ASSET_ITEM_ERROR,
 					error
 				};
-				this.handleAssetItemError(errorData, interstitial, this.schedule.findEventIndex(interstitial.identifier), assetListIndex, error.message);
+				const scheduleIndex = ((_this$schedule9 = this.schedule) == null ? void 0 : _this$schedule9.findEventIndex(interstitial.identifier)) || -1;
+				this.handleAssetItemError(errorData, interstitial, scheduleIndex, assetListIndex, error.message);
 				return;
 			}
 			const duration = details.edge - details.fragmentStart;
 			const currentAssetDuration = assetItem.duration;
-			if (currentAssetDuration === null || duration > currentAssetDuration) {
+			if (initialDuration || currentAssetDuration === null || duration > currentAssetDuration) {
+				initialDuration = false;
 				this.log(`Interstitial asset "${assetId}" duration change ${currentAssetDuration} > ${duration}`);
 				assetItem.duration = duration;
 				this.updateSchedule();
@@ -20092,6 +20788,7 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		};
 		player.on(Events.LEVEL_UPDATED, (event, { details }) => updateAssetPlayerDetails(details));
 		player.on(Events.LEVEL_PTS_UPDATED, (event, { details }) => updateAssetPlayerDetails(details));
+		player.on(Events.EVENT_CUE_ENTER, () => this.onInterstitialCueEnter());
 		const onBufferCodecs = (event, data) => {
 			const inQueuPlayer = this.getAssetPlayer(assetId);
 			if (inQueuPlayer && data.tracks) {
@@ -20103,26 +20800,18 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		};
 		player.on(Events.BUFFER_CODECS, onBufferCodecs);
 		const bufferedToEnd = () => {
-			var _this$schedule$items2;
+			var _this$schedule$items3;
 			const inQueuPlayer = this.getAssetPlayer(assetId);
 			this.log(`buffered to end of asset ${inQueuPlayer}`);
-			if (!inQueuPlayer) return;
+			if (!inQueuPlayer || !this.schedule) return;
 			const scheduleIndex = this.schedule.findEventIndex(interstitial.identifier);
-			const item = (_this$schedule$items2 = this.schedule.items) == null ? void 0 : _this$schedule$items2[scheduleIndex];
-			if (this.isInterstitial(item)) {
-				const nextAssetIndex = getNextAssetIndex(interstitial, interstitial.findAssetIndex(assetItem));
-				if (!interstitial.isAssetPastPlayoutLimit(nextAssetIndex)) this.bufferedToItem(item, nextAssetIndex);
-				else {
-					var _this$schedule$items3;
-					const nextItem = (_this$schedule$items3 = this.schedule.items) == null ? void 0 : _this$schedule$items3[scheduleIndex + 1];
-					if (nextItem) this.bufferedToItem(nextItem);
-				}
-			}
+			const item = (_this$schedule$items3 = this.schedule.items) == null ? void 0 : _this$schedule$items3[scheduleIndex];
+			if (this.isInterstitial(item)) this.advanceAssetBuffering(item, assetItem);
 		};
 		player.on(Events.BUFFERED_TO_END, bufferedToEnd);
 		const endedWithAssetIndex = (assetIndex) => {
 			return () => {
-				if (!this.getAssetPlayer(assetId)) return;
+				if (!this.getAssetPlayer(assetId) || !this.schedule) return;
 				this.shouldPlay = true;
 				const scheduleIndex = this.schedule.findEventIndex(interstitial.identifier);
 				this.advanceAfterAssetEnded(interstitial, scheduleIndex, assetIndex);
@@ -20131,26 +20820,21 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		player.once(Events.MEDIA_ENDED, endedWithAssetIndex(assetListIndex));
 		player.once(Events.PLAYOUT_LIMIT_REACHED, endedWithAssetIndex(Infinity));
 		player.on(Events.ERROR, (event, data) => {
+			if (!this.schedule) return;
 			const inQueuPlayer = this.getAssetPlayer(assetId);
 			if (data.details === ErrorDetails.BUFFER_STALLED_ERROR) {
-				if (inQueuPlayer != null && inQueuPlayer.media) {
-					const assetCurrentTime = inQueuPlayer.currentTime;
-					const distanceFromEnd = inQueuPlayer.duration - assetCurrentTime;
-					if (assetCurrentTime && interstitial.appendInPlace && distanceFromEnd / inQueuPlayer.media.playbackRate < .5) {
-						this.log(`Advancing buffer past end of asset ${assetId} ${interstitial} at ${inQueuPlayer.media.currentTime}`);
-						bufferedToEnd();
-					} else {
-						this.warn(`Stalled at ${assetCurrentTime} of ${assetCurrentTime + distanceFromEnd} in asset ${assetId} ${interstitial}`);
-						this.onTimeupdate();
-						this.checkBuffer(true);
-					}
+				if (inQueuPlayer != null && inQueuPlayer.appendInPlace) {
+					this.handleInPlaceStall(interstitial);
+					return;
 				}
+				this.onTimeupdate();
+				this.checkBuffer(true);
 				return;
 			}
 			this.handleAssetItemError(data, interstitial, this.schedule.findEventIndex(interstitial.identifier), assetListIndex, `Asset player error ${data.error} ${interstitial}`);
 		});
 		player.on(Events.DESTROYING, () => {
-			if (!this.getAssetPlayer(assetId)) return;
+			if (!this.getAssetPlayer(assetId) || !this.schedule) return;
 			const error = new Error(`Asset player destroyed unexpectedly ${assetId}`);
 			const errorData = {
 				fatal: true,
@@ -20170,10 +20854,13 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		return player;
 	}
 	clearInterstitial(interstitial, toSegment) {
+		this.clearAssetPlayers(interstitial, toSegment);
+		interstitial.reset();
+	}
+	clearAssetPlayers(interstitial, toSegment) {
 		interstitial.assetList.forEach((asset) => {
 			this.clearAssetPlayer(asset.identifier, toSegment);
 		});
-		interstitial.reset();
 	}
 	resetAssetPlayer(assetId) {
 		const playerIndex = this.getAssetPlayerQueueIndex(assetId);
@@ -20187,8 +20874,8 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	clearAssetPlayer(assetId, toSegment) {
 		const playerIndex = this.getAssetPlayerQueueIndex(assetId);
 		if (playerIndex !== -1) {
-			this.log(`clear asset player "${assetId}" toSegment: ${toSegment ? segmentToString(toSegment) : toSegment}`);
 			const player = this.playerQueue[playerIndex];
+			this.log(`clear ${player} toSegment: ${toSegment ? segmentToString(toSegment) : toSegment}`);
 			this.transferMediaFromPlayer(player, toSegment);
 			this.playerQueue.splice(playerIndex, 1);
 			player.destroy();
@@ -20224,10 +20911,12 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 	}
 	bufferAssetPlayer(player, media) {
 		var _this$schedule$items4, _this$detachedData5;
+		if (!this.schedule) return;
 		const { interstitial, assetItem } = player;
 		const scheduleIndex = this.schedule.findEventIndex(interstitial.identifier);
 		const item = (_this$schedule$items4 = this.schedule.items) == null ? void 0 : _this$schedule$items4[scheduleIndex];
 		if (!item) return;
+		player.loadSource();
 		this.setBufferingItem(item);
 		this.bufferingAsset = assetItem;
 		const bufferingPlayer = this.getBufferingPlayer();
@@ -20236,7 +20925,10 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		if (appendInPlaceNext && (bufferingPlayer == null ? void 0 : bufferingPlayer.interstitial.appendInPlace) === false) return;
 		const activeTracks = (bufferingPlayer == null ? void 0 : bufferingPlayer.tracks) || ((_this$detachedData5 = this.detachedData) == null ? void 0 : _this$detachedData5.tracks) || this.requiredTracks;
 		if (appendInPlaceNext && assetItem !== this.playingAsset) {
-			if (!player.tracks) return;
+			if (!player.tracks) {
+				this.log(`Waiting for track info before buffering ${player}`);
+				return;
+			}
 			if (activeTracks && !isCompatibleTrackChange(activeTracks, player.tracks)) {
 				const error = new Error(`Asset ${eventAssetToString(assetItem)} SourceBuffer tracks ('${Object.keys(player.tracks)}') are not compatible with primary content tracks ('${Object.keys(activeTracks)}')`);
 				const errorData = {
@@ -20252,11 +20944,36 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		}
 		this.transferMediaTo(player, media);
 	}
+	handleInPlaceStall(interstitial) {
+		const schedule = this.schedule;
+		const media = this.primaryMedia;
+		if (!schedule || !media) return;
+		const currentTime = media.currentTime;
+		const foundAssetIndex = schedule.findAssetIndex(interstitial, currentTime);
+		const stallingAsset = interstitial.assetList[foundAssetIndex];
+		if (stallingAsset) {
+			const player = this.getAssetPlayer(stallingAsset.identifier);
+			if (player) {
+				const assetCurrentTime = player.currentTime || currentTime - stallingAsset.timelineStart;
+				const distanceFromEnd = player.duration - assetCurrentTime;
+				this.warn(`Stalled at ${assetCurrentTime} of ${assetCurrentTime + distanceFromEnd} in ${player} ${interstitial} (media.currentTime: ${currentTime})`);
+				if (assetCurrentTime && (distanceFromEnd / media.playbackRate < .5 || player.bufferedInPlaceToEnd(media)) && player.hls) {
+					const scheduleIndex = schedule.findEventIndex(interstitial.identifier);
+					this.advanceAfterAssetEnded(interstitial, scheduleIndex, foundAssetIndex);
+				}
+			}
+		}
+	}
+	advanceInPlace(time) {
+		const media = this.primaryMedia;
+		if (media && media.currentTime < time) media.currentTime = time;
+	}
 	handleAssetItemError(data, interstitial, scheduleIndex, assetListIndex, errorMessage) {
 		if (data.details === ErrorDetails.BUFFER_STALLED_ERROR) return;
-		const assetItem = interstitial.assetList[assetListIndex];
+		const assetItem = interstitial.assetList[assetListIndex] || null;
 		this.warn(`INTERSTITIAL_ASSET_ERROR ${assetItem ? eventAssetToString(assetItem) : assetItem} ${data.error}`);
-		const assetId = assetItem == null ? void 0 : assetItem.identifier;
+		if (!this.schedule) return;
+		const assetId = (assetItem == null ? void 0 : assetItem.identifier) || "";
 		const playerIndex = this.getAssetPlayerQueueIndex(assetId);
 		const player = this.playerQueue[playerIndex] || null;
 		const items = this.schedule.items;
@@ -20273,26 +20990,25 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 		this.hls.trigger(Events.INTERSTITIAL_ASSET_ERROR, interstitialAssetError);
 		if (!data.fatal) return;
 		const playingAsset = this.playingAsset;
+		const bufferingAsset = this.bufferingAsset;
 		const error = new Error(errorMessage);
 		if (assetItem) {
 			this.clearAssetPlayer(assetId, null);
 			assetItem.error = error;
 		}
 		if (!interstitial.assetList.some((asset) => !asset.error)) interstitial.error = error;
-		else {
-			for (let i = assetListIndex; i < interstitial.assetList.length; i++) this.resetAssetPlayer(interstitial.assetList[i].identifier);
-			this.updateSchedule();
-		}
+		else for (let i = assetListIndex; i < interstitial.assetList.length; i++) this.resetAssetPlayer(interstitial.assetList[i].identifier);
+		this.updateSchedule(true);
 		if (interstitial.error) this.primaryFallback(interstitial);
 		else if (playingAsset && playingAsset.identifier === assetId) this.advanceAfterAssetEnded(interstitial, scheduleIndex, assetListIndex);
+		else if (bufferingAsset && bufferingAsset.identifier === assetId && this.isInterstitial(this.bufferingItem)) this.advanceAssetBuffering(this.bufferingItem, bufferingAsset);
 	}
 	primaryFallback(interstitial) {
 		const flushStart = interstitial.timelineStart;
 		const playingItem = this.effectivePlayingItem;
-		this.updateSchedule();
+		let timelinePos = this.timelinePos;
 		if (playingItem) {
-			this.log(`Fallback to primary from event "${interstitial.identifier}" start: ${flushStart} pos: ${this.timelinePos} playing: ${playingItem ? segmentToString(playingItem) : "<none>"} error: ${interstitial.error}`);
-			let timelinePos = this.timelinePos;
+			this.log(`Fallback to primary from event "${interstitial.identifier}" start: ${flushStart} pos: ${timelinePos} playing: ${segmentToString(playingItem)} error: ${interstitial.error}`);
 			if (timelinePos === -1) timelinePos = this.hls.startPosition;
 			const newPlayingItem = this.updateItem(playingItem, timelinePos);
 			if (this.itemsMatch(playingItem, newPlayingItem)) this.clearInterstitial(interstitial, null);
@@ -20300,16 +21016,20 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 				this.attachPrimary(flushStart, null);
 				this.flushFrontBuffer(flushStart);
 			}
-			const scheduleIndex = this.schedule.findItemIndexAtTime(timelinePos);
-			this.setSchedulePosition(scheduleIndex);
-		} else this.checkStart();
+		} else if (timelinePos === -1) {
+			this.checkStart();
+			return;
+		}
+		if (!this.schedule) return;
+		const scheduleIndex = this.schedule.findItemIndexAtTime(timelinePos);
+		this.setSchedulePosition(scheduleIndex);
 	}
 	onAssetListLoaded(event, data) {
-		var _this$bufferingItem2;
+		var _this$schedule0, _this$bufferingItem2;
 		const interstitial = data.event;
 		const interstitialId = interstitial.identifier;
 		const assets = data.assetListResponse.ASSETS;
-		if (!this.schedule.hasEvent(interstitialId)) return;
+		if (!((_this$schedule0 = this.schedule) != null && _this$schedule0.hasEvent(interstitialId))) return;
 		const eventStart = interstitial.timelineStart;
 		const previousDuration = interstitial.duration;
 		let sumDuration = 0;
@@ -20331,7 +21051,9 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 			if (item) {
 				if (!this.playingItem && this.timelinePos > item.end) {
 					if (this.schedule.findItemIndexAtTime(this.timelinePos) !== scheduleIndex) {
-						interstitial.error = new Error(`Interstitial no longer within playback range ${this.timelinePos} ${interstitial}`);
+						interstitial.error = new Error(`Interstitial ${assets.length ? "no longer within playback range" : "asset-list is empty"} ${this.timelinePos} ${interstitial}`);
+						this.log(interstitial.error.message);
+						this.updateSchedule(true);
 						this.primaryFallback(interstitial);
 						return;
 					}
@@ -20339,25 +21061,41 @@ Schedule: ${scheduleItems.map((seg) => segmentToString(seg))} pos: ${this.timeli
 				this.setBufferingItem(item);
 			}
 			this.setSchedulePosition(scheduleIndex);
-		} else if ((bufferingEvent == null ? void 0 : bufferingEvent.identifier) === interstitialId && bufferingEvent.appendInPlace) {
+		} else if ((bufferingEvent == null ? void 0 : bufferingEvent.identifier) === interstitialId) {
 			const assetItem = interstitial.assetList[0];
-			const player = this.getAssetPlayer(assetItem.identifier);
-			const media = this.primaryMedia;
-			if (assetItem && player && media) this.bufferAssetPlayer(player, media);
+			if (assetItem) {
+				const player = this.getAssetPlayer(assetItem.identifier);
+				if (bufferingEvent.appendInPlace) {
+					const media = this.primaryMedia;
+					if (player && media) this.bufferAssetPlayer(player, media);
+				} else if (player) player.loadSource();
+			}
 		}
 	}
 	onError(event, data) {
+		if (!this.schedule) return;
 		switch (data.details) {
 			case ErrorDetails.ASSET_LIST_PARSING_ERROR:
 			case ErrorDetails.ASSET_LIST_LOAD_ERROR:
 			case ErrorDetails.ASSET_LIST_LOAD_TIMEOUT: {
 				const interstitial = data.interstitial;
-				if (interstitial) this.primaryFallback(interstitial);
+				if (interstitial) {
+					this.updateSchedule(true);
+					this.primaryFallback(interstitial);
+				}
 				break;
 			}
-			case ErrorDetails.BUFFER_STALLED_ERROR:
+			case ErrorDetails.BUFFER_STALLED_ERROR: {
+				const stallingItem = this.endedItem || this.waitingItem || this.playingItem;
+				if (this.isInterstitial(stallingItem) && stallingItem.event.appendInPlace) {
+					this.handleInPlaceStall(stallingItem.event);
+					return;
+				}
+				this.log(`Primary player stall @${this.timelinePos} bufferedPos: ${this.bufferedPos}`);
 				this.onTimeupdate();
 				this.checkBuffer(true);
+				break;
+			}
 		}
 	}
 };
@@ -21471,7 +22209,7 @@ function createCmdHistory() {
 		b: null
 	};
 }
-var VTTCue = (function() {
+var VTTCue$1 = (function() {
 	if (optionalSelf != null && optionalSelf.VTTCue) return self.VTTCue;
 	const AllowedDirections = [
 		"",
@@ -21729,7 +22467,7 @@ function parseOptions(input, callback, keyValueDelim, groupDelim) {
 		callback(k, v);
 	}
 }
-var defaults = new VTTCue(0, 0, "");
+var defaults = new VTTCue$1(0, 0, "");
 var center = defaults.align === "middle" ? "middle" : "center";
 function parseCue(input, cue, regionList) {
 	const oInput = input;
@@ -21873,7 +22611,7 @@ var VTTParser = class {
 							break;
 						}
 						if (!line) continue;
-						_this.cue = new VTTCue(0, 0, "");
+						_this.cue = new VTTCue$1(0, 0, "");
 						_this.state = "CUE";
 						if (line.indexOf("-->") === -1) {
 							_this.cue.id = line;
@@ -22083,7 +22821,7 @@ function parseTTML(ttml, syncTime) {
 			if (duration === null) throw timestampParsingError(cueElement);
 			endTime = startTime + duration;
 		}
-		const cue = new VTTCue(startTime - syncTime, endTime - syncTime, cueText);
+		const cue = new VTTCue$1(startTime - syncTime, endTime - syncTime, cueText);
 		cue.id = generateCueId(cue.startTime, cue.endTime, cue.text);
 		const region = regionElements[cueElement.getAttribute("region")];
 		const style = styleElements[cueElement.getAttribute("style")];
@@ -22303,11 +23041,12 @@ var TimelineController = class {
 			});
 		}
 	}
-	onInitPtsFound(event, { frag, id, initPTS, timescale }) {
+	onInitPtsFound(event, { frag, id, initPTS, timescale, trackId }) {
 		const { unparsedVttFrags } = this;
 		if (id === PlaylistLevelType.MAIN) this.initPTS[frag.cc] = {
 			baseTime: initPTS,
-			timescale
+			timescale,
+			trackId
 		};
 		if (unparsedVttFrags.length) {
 			this.unparsedVttFrags = [];
@@ -23103,7 +23842,7 @@ var hlsDefaultConfig = _objectSpread2(_objectSpread2({
 	capLevelToPlayerSize: false,
 	ignoreDevicePixelRatio: false,
 	maxDevicePixelRatio: Number.POSITIVE_INFINITY,
-	preferManagedMediaSource: true,
+	preferManagedMediaSource: false,
 	initialLiveManifestSize: 1,
 	maxBufferLength: 30,
 	backBufferLength: Infinity,
@@ -23392,8 +24131,8 @@ var TICK_INTERVAL$1 = 100;
 var GapController = class extends TaskLoop {
 	constructor(hls, fragmentTracker) {
 		super("gap-controller", hls.logger);
-		this.hls = null;
-		this.fragmentTracker = null;
+		this.hls = void 0;
+		this.fragmentTracker = void 0;
 		this.media = null;
 		this.mediaSource = void 0;
 		this.nudgeRetry = 0;
@@ -23533,9 +24272,9 @@ var GapController = class extends TaskLoop {
 			if (!(bufferInfo.len > 0) && !nextStart) return;
 			const startJump = Math.max(nextStart, bufferInfo.start || 0) - currentTime;
 			const maxStartGapJump = !!(levelDetails != null && levelDetails.live) ? levelDetails.targetduration * 2 : MAX_START_GAP_JUMP;
-			const partialOrGap = fragmentTracker.getPartialFragment(currentTime);
-			if (startJump > 0 && (startJump <= maxStartGapJump || partialOrGap)) {
-				if (!media.paused) this._trySkipBufferHole(partialOrGap);
+			const appended = appendedFragAtPosition(currentTime, fragmentTracker);
+			if (startJump > 0 && (startJump <= maxStartGapJump || appended)) {
+				if (!media.paused) this._trySkipBufferHole(appended);
 				return;
 			}
 		}
@@ -23594,7 +24333,9 @@ var GapController = class extends TaskLoop {
 						const error = new Error(`nudging playhead to flush pipeline after video hole. currentTime: ${currentTime} hole: ${holeStart} -> ${holeEnd} buffered index: ${bufferedIndex}`);
 						this.warn(error.message);
 						this.media.currentTime += 1e-6;
-						const frag = this.fragmentTracker.getPartialFragment(currentTime) || void 0;
+						let frag = appendedFragAtPosition(currentTime, this.fragmentTracker);
+						if (frag && "fragment" in frag) frag = frag.fragment;
+						else if (!frag) frag = void 0;
 						const bufferInfo = BufferHelper.bufferInfo(this.media, currentTime, 0);
 						this.hls.trigger(Events.ERROR, {
 							type: ErrorTypes.MEDIA_ERROR,
@@ -23617,9 +24358,9 @@ var GapController = class extends TaskLoop {
 		const config = (_this$hls3 = this.hls) == null ? void 0 : _this$hls3.config;
 		if (!media || !fragmentTracker || !config) return;
 		const levelDetails = (_this$hls4 = this.hls) == null ? void 0 : _this$hls4.latestLevelDetails;
-		const partial = fragmentTracker.getPartialFragment(currentTime);
-		if (partial || levelDetails != null && levelDetails.live && currentTime < levelDetails.fragmentStart) {
-			if (this._trySkipBufferHole(partial) || !this.media) return;
+		const appended = appendedFragAtPosition(currentTime, fragmentTracker);
+		if (appended || levelDetails != null && levelDetails.live && currentTime < levelDetails.fragmentStart) {
+			if (this._trySkipBufferHole(appended) || !this.media) return;
 		}
 		const bufferedRanges = bufferInfo.buffered;
 		const adjacentTraversal = this.adjacentTraversal(bufferInfo, currentTime);
@@ -23655,7 +24396,7 @@ var GapController = class extends TaskLoop {
 			});
 		}
 	}
-	_trySkipBufferHole(partial) {
+	_trySkipBufferHole(appended) {
 		var _this$hls5;
 		const { fragmentTracker, media } = this;
 		const config = (_this$hls5 = this.hls) == null ? void 0 : _this$hls5.config;
@@ -23674,42 +24415,43 @@ var GapController = class extends TaskLoop {
 						const startFrag = fragmentTracker.getAppendedFrag(0, PlaylistLevelType.MAIN);
 						if (startFrag && startTime < startFrag.end) startGap = true;
 					}
-					if (!startGap) {
-						const startProvisioned = partial || fragmentTracker.getAppendedFrag(currentTime, PlaylistLevelType.MAIN);
-						if (startProvisioned) {
-							var _this$hls$loadLevelOb;
-							if (!((_this$hls$loadLevelOb = this.hls.loadLevelObj) != null && _this$hls$loadLevelOb.details)) return 0;
-							if (getInFlightDependency(this.hls.inFlightFragments, startTime)) return 0;
-							let moreToLoad = false;
-							let pos = startProvisioned.end;
-							while (pos < startTime) {
-								const provisioned = fragmentTracker.getAppendedFrag(pos, PlaylistLevelType.MAIN) || fragmentTracker.getPartialFragment(pos);
-								if (provisioned) pos += provisioned.duration;
-								else {
-									moreToLoad = true;
-									break;
-								}
+					if (!startGap && appended) {
+						var _this$hls$loadLevelOb;
+						if (!((_this$hls$loadLevelOb = this.hls.loadLevelObj) != null && _this$hls$loadLevelOb.details)) return 0;
+						if (getInFlightDependency(this.hls.inFlightFragments, startTime)) return 0;
+						let moreToLoad = false;
+						let pos = appended.end;
+						while (pos < startTime) {
+							const provisioned = appendedFragAtPosition(pos, fragmentTracker);
+							if (provisioned) pos += provisioned.duration;
+							else {
+								moreToLoad = true;
+								break;
 							}
-							if (moreToLoad) return 0;
 						}
+						if (moreToLoad) return 0;
 					}
 				}
 				const targetTime = Math.max(startTime + SKIP_BUFFER_RANGE_START, currentTime + SKIP_BUFFER_HOLE_STEP_SECONDS);
 				this.warn(`skipping hole, adjusting currentTime from ${currentTime} to ${targetTime}`);
 				this.moved = true;
 				media.currentTime = targetTime;
-				if (!(partial != null && partial.gap)) {
+				if (!(appended != null && appended.gap)) {
 					const error = new Error(`fragment loaded with buffer holes, seeking from ${currentTime} to ${targetTime}`);
-					this.hls.trigger(Events.ERROR, {
+					const errorData = {
 						type: ErrorTypes.MEDIA_ERROR,
 						details: ErrorDetails.BUFFER_SEEK_OVER_HOLE,
 						fatal: false,
 						error,
 						reason: error.message,
-						frag: partial || void 0,
 						buffer: bufferInfo.len,
 						bufferInfo
-					});
+					};
+					if (appended) {
+						if ("fragment" in appended) errorData.part = appended;
+						else errorData.frag = appended;
+					}
+					this.hls.trigger(Events.ERROR, errorData);
 				}
 				return targetTime;
 			}
@@ -23766,6 +24508,9 @@ function inFlight(inFlightData) {
 	}
 	return inFlightData.frag;
 }
+function appendedFragAtPosition(pos, fragmentTracker) {
+	return fragmentTracker.getAppendedFrag(pos, PlaylistLevelType.MAIN) || fragmentTracker.getPartialFragment(pos);
+}
 var MIN_CUE_DURATION = .25;
 function getCueClass() {
 	if (typeof self === "undefined") return void 0;
@@ -23797,6 +24542,7 @@ var ID3TrackController = class {
 		this.media = null;
 		this.dateRangeCuesAppended = {};
 		this.removeCues = true;
+		this.assetCue = void 0;
 		this.onEventCueEnter = () => {
 			if (!this.hls) return;
 			this.hls.trigger(Events.EVENT_CUE_ENTER, {});
@@ -23813,25 +24559,29 @@ var ID3TrackController = class {
 	}
 	_registerListeners() {
 		const { hls } = this;
-		hls.on(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
-		hls.on(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
-		hls.on(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
-		hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.on(Events.FRAG_PARSING_METADATA, this.onFragParsingMetadata, this);
-		hls.on(Events.BUFFER_FLUSHING, this.onBufferFlushing, this);
-		hls.on(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
-		hls.on(Events.LEVEL_PTS_UPDATED, this.onLevelPtsUpdated, this);
+		if (hls) {
+			hls.on(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
+			hls.on(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
+			hls.on(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
+			hls.on(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.on(Events.FRAG_PARSING_METADATA, this.onFragParsingMetadata, this);
+			hls.on(Events.BUFFER_FLUSHING, this.onBufferFlushing, this);
+			hls.on(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
+			hls.on(Events.LEVEL_PTS_UPDATED, this.onLevelPtsUpdated, this);
+		}
 	}
 	_unregisterListeners() {
 		const { hls } = this;
-		hls.off(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
-		hls.off(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
-		hls.off(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
-		hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
-		hls.off(Events.FRAG_PARSING_METADATA, this.onFragParsingMetadata, this);
-		hls.off(Events.BUFFER_FLUSHING, this.onBufferFlushing, this);
-		hls.off(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
-		hls.off(Events.LEVEL_PTS_UPDATED, this.onLevelPtsUpdated, this);
+		if (hls) {
+			hls.off(Events.MEDIA_ATTACHING, this.onMediaAttaching, this);
+			hls.off(Events.MEDIA_ATTACHED, this.onMediaAttached, this);
+			hls.off(Events.MEDIA_DETACHING, this.onMediaDetaching, this);
+			hls.off(Events.MANIFEST_LOADING, this.onManifestLoading, this);
+			hls.off(Events.FRAG_PARSING_METADATA, this.onFragParsingMetadata, this);
+			hls.off(Events.BUFFER_FLUSHING, this.onBufferFlushing, this);
+			hls.off(Events.LEVEL_UPDATED, this.onLevelUpdated, this);
+			hls.off(Events.LEVEL_PTS_UPDATED, this.onLevelPtsUpdated, this);
+		}
 	}
 	onMediaAttaching(event, data) {
 		var _data$overrides;
@@ -23839,7 +24589,8 @@ var ID3TrackController = class {
 		if (((_data$overrides = data.overrides) == null ? void 0 : _data$overrides.cueRemoval) === false) this.removeCues = false;
 	}
 	onMediaAttached() {
-		const details = this.hls.latestLevelDetails;
+		var _this$hls;
+		const details = (_this$hls = this.hls) == null ? void 0 : _this$hls.latestLevelDetails;
 		if (details) this.updateDateRangeCues(details);
 	}
 	onMediaDetaching(event, data) {
@@ -23871,8 +24622,8 @@ var ID3TrackController = class {
 		return this.media.addTextTrack("metadata", "id3");
 	}
 	onFragParsingMetadata(event, data) {
-		if (!this.media) return;
-		const { hls: { config: { enableEmsgMetadataCues, enableID3MetadataCues } } } = this;
+		if (!this.media || !this.hls) return;
+		const { enableEmsgMetadataCues, enableID3MetadataCues } = this.hls.config;
 		if (!enableEmsgMetadataCues && !enableID3MetadataCues) return;
 		const { samples } = data;
 		if (!this.id3Track) this.id3Track = this.createTrack(this.media);
@@ -23882,18 +24633,16 @@ var ID3TrackController = class {
 			const type = samples[i].type;
 			if (type === MetadataSchema.emsg && !enableEmsgMetadataCues || !enableID3MetadataCues) continue;
 			const frames = getId3Frames(samples[i].data);
-			if (frames) {
-				const startTime = samples[i].pts;
-				let endTime = startTime + samples[i].duration;
-				if (endTime > MAX_CUE_ENDTIME) endTime = MAX_CUE_ENDTIME;
-				if (endTime - startTime <= 0) endTime = startTime + MIN_CUE_DURATION;
-				for (let j = 0; j < frames.length; j++) {
-					const frame = frames[j];
-					if (!isId3TimestampFrame(frame)) {
-						this.updateId3CueEnds(startTime, type);
-						const cue = createCueWithDataFields(Cue, startTime, endTime, frame, type);
-						if (cue) this.id3Track.addCue(cue);
-					}
+			const startTime = samples[i].pts;
+			let endTime = startTime + samples[i].duration;
+			if (endTime > MAX_CUE_ENDTIME) endTime = MAX_CUE_ENDTIME;
+			if (endTime - startTime <= 0) endTime = startTime + MIN_CUE_DURATION;
+			for (let j = 0; j < frames.length; j++) {
+				const frame = frames[j];
+				if (!isId3TimestampFrame(frame)) {
+					this.updateId3CueEnds(startTime, type);
+					const cue = createCueWithDataFields(Cue, startTime, endTime, frame, type);
+					if (cue) this.id3Track.addCue(cue);
 				}
 			}
 		}
@@ -23925,7 +24674,27 @@ var ID3TrackController = class {
 		if (Math.abs(data.drift) > .01) this.updateDateRangeCues(data.details);
 	}
 	updateDateRangeCues(details, removeOldCues) {
-		if (!this.media || !details.hasProgramDateTime || !this.hls.config.enableDateRangeMetadataCues) return;
+		if (!this.hls || !this.media) return;
+		const { assetPlayerId, timelineOffset, enableDateRangeMetadataCues, interstitialsController } = this.hls.config;
+		if (!enableDateRangeMetadataCues) return;
+		const Cue = getCueClass();
+		if (assetPlayerId && timelineOffset && !interstitialsController) {
+			const { fragmentStart, fragmentEnd } = details;
+			let cue = this.assetCue;
+			if (cue) {
+				cue.startTime = fragmentStart;
+				cue.endTime = fragmentEnd;
+			} else if (Cue) {
+				cue = this.assetCue = createCueWithDataFields(Cue, fragmentStart, fragmentEnd, { assetPlayerId: this.hls.config.assetPlayerId }, "hlsjs.interstitial.asset");
+				if (cue) {
+					cue.id = assetPlayerId;
+					this.id3Track || (this.id3Track = this.createTrack(this.media));
+					this.id3Track.addCue(cue);
+					cue.addEventListener("enter", this.onEventCueEnter);
+				}
+			}
+		}
+		if (!details.hasProgramDateTime) return;
 		const { id3Track } = this;
 		const { dateRanges } = details;
 		const ids = Object.keys(dateRanges);
@@ -23935,23 +24704,25 @@ var ID3TrackController = class {
 			if ((_id3Track$cues = id3Track.cues) != null && _id3Track$cues.length) {
 				const idsToRemove = Object.keys(dateRangeCuesAppended).filter((id) => !ids.includes(id));
 				for (let i = idsToRemove.length; i--;) {
+					var _dateRangeCuesAppende;
 					const id = idsToRemove[i];
-					const cues = dateRangeCuesAppended[id].cues;
+					const cues = (_dateRangeCuesAppende = dateRangeCuesAppended[id]) == null ? void 0 : _dateRangeCuesAppende.cues;
 					delete dateRangeCuesAppended[id];
-					Object.keys(cues).forEach((key) => {
-						try {
-							const cue = cues[key];
+					if (cues) Object.keys(cues).forEach((key) => {
+						const cue = cues[key];
+						if (cue) {
 							cue.removeEventListener("enter", this.onEventCueEnter);
-							id3Track.removeCue(cue);
-						} catch (e) {}
+							try {
+								id3Track.removeCue(cue);
+							} catch (e) {}
+						}
 					});
 				}
 			} else dateRangeCuesAppended = this.dateRangeCuesAppended = {};
 		}
 		const lastFragment = details.fragments[details.fragments.length - 1];
 		if (ids.length === 0 || !isFiniteNumber(lastFragment == null ? void 0 : lastFragment.programDateTime)) return;
-		if (!this.id3Track) this.id3Track = this.createTrack(this.media);
-		const Cue = getCueClass();
+		this.id3Track || (this.id3Track = this.createTrack(this.media));
 		for (let i = 0; i < ids.length; i++) {
 			const id = ids[i];
 			const dateRange = dateRanges[id];
@@ -23983,7 +24754,7 @@ var ID3TrackController = class {
 				if (!isDateRangeCueAttribute(key)) continue;
 				const cue = cues[key];
 				if (cue) {
-					if (durationKnown && !appendedDateRangeCues.durationKnown) cue.endTime = endTime;
+					if (durationKnown && !(appendedDateRangeCues != null && appendedDateRangeCues.durationKnown)) cue.endTime = endTime;
 					else if (Math.abs(cue.startTime - startTime) > .01) {
 						cue.startTime = startTime;
 						cue.endTime = endTime;
@@ -23999,7 +24770,7 @@ var ID3TrackController = class {
 						_cue.id = id;
 						this.id3Track.addCue(_cue);
 						cues[key] = _cue;
-						if (this.hls.config.interstitialsController) {
+						if (interstitialsController) {
 							if (key === "X-ASSET-LIST" || key === "X-ASSET-URL") _cue.addEventListener("enter", this.onEventCueEnter);
 						}
 					}
@@ -24240,19 +25011,7 @@ var LevelController = class extends BasePlaylistController {
 			if (audioCodec) levelParsed.audioCodec = audioCodec = getCodecCompatibleName(audioCodec, preferManagedMediaSource) || void 0;
 			if (videoCodec) videoCodec = levelParsed.videoCodec = convertAVC1ToAVCOTI(videoCodec);
 			const { width, height, unknownCodecs } = levelParsed;
-			let unknownUnsupportedCodecCount = unknownCodecs ? unknownCodecs.length : 0;
-			if (unknownCodecs) for (let i = unknownUnsupportedCodecCount; i--;) {
-				const unknownCodec = unknownCodecs[i];
-				if (this.isAudioSupported(unknownCodec)) {
-					levelParsed.audioCodec = audioCodec = audioCodec ? `${audioCodec},${unknownCodec}` : unknownCodec;
-					unknownUnsupportedCodecCount--;
-					sampleEntryCodesISO.audio[audioCodec.substring(0, 4)] = 2;
-				} else if (this.isVideoSupported(unknownCodec)) {
-					levelParsed.videoCodec = videoCodec = videoCodec ? `${videoCodec},${unknownCodec}` : unknownCodec;
-					unknownUnsupportedCodecCount--;
-					sampleEntryCodesISO.video[videoCodec.substring(0, 4)] = 2;
-				}
-			}
+			const unknownUnsupportedCodecCount = (unknownCodecs == null ? void 0 : unknownCodecs.length) || 0;
 			resolutionFound || (resolutionFound = !!(width && height));
 			videoCodecFound || (videoCodecFound = !!videoCodec);
 			audioCodecFound || (audioCodecFound = !!audioCodec);
@@ -24297,9 +25056,11 @@ var LevelController = class extends BasePlaylistController {
 		return areCodecsMediaSourceSupported(codec, "video", this.hls.config.preferManagedMediaSource);
 	}
 	filterAndSortMediaOptions(filteredLevels, data, resolutionFound, videoCodecFound, audioCodecFound) {
+		var _data$stats;
 		let audioTracks = [];
 		let subtitleTracks = [];
 		let levels = filteredLevels;
+		const statsParsing = ((_data$stats = data.stats) == null ? void 0 : _data$stats.parsing) || {};
 		if ((resolutionFound || videoCodecFound) && audioCodecFound) levels = levels.filter(({ videoCodec, videoRange, width, height }) => (!!videoCodec || !!(width && height)) && isVideoRange(videoRange));
 		if (levels.length === 0) {
 			Promise.resolve().then(() => {
@@ -24322,6 +25083,7 @@ var LevelController = class extends BasePlaylistController {
 					});
 				}
 			});
+			statsParsing.end = performance.now();
 			return;
 		}
 		if (data.audioTracks) {
@@ -24389,6 +25151,7 @@ var LevelController = class extends BasePlaylistController {
 			video: videoCodecFound,
 			altAudio: altAudioEnabled && !audioOnly && audioTracks.some((t) => !!t.url)
 		};
+		statsParsing.end = performance.now();
 		this.hls.trigger(Events.MANIFEST_PARSED, edata);
 	}
 	get levels() {
@@ -24634,7 +25397,7 @@ function isSupported() {
 function changeTypeSupported() {
 	var _sourceBuffer$prototy;
 	const sourceBuffer = getSourceBuffer();
-	return typeof (sourceBuffer == null ? void 0 : (_sourceBuffer$prototy = sourceBuffer.prototype) == null ? void 0 : _sourceBuffer$prototy.changeType) === "function";
+	return typeof (sourceBuffer == null || (_sourceBuffer$prototy = sourceBuffer.prototype) == null ? void 0 : _sourceBuffer$prototy.changeType) === "function";
 }
 var TICK_INTERVAL = 100;
 var StreamController = class extends BaseStreamController {
@@ -24753,25 +25516,15 @@ var StreamController = class extends BaseStreamController {
 				}
 				break;
 			}
-			case State.FRAG_LOADING_WAITING_RETRY: {
-				var _this$media;
-				const now = self.performance.now();
-				const retryDate = this.retryDate;
-				if (!retryDate || now >= retryDate || (_this$media = this.media) != null && _this$media.seeking) {
-					const { levels, level } = this;
-					const currentLevel = levels == null ? void 0 : levels[level];
-					this.resetStartWhenNotLoaded(currentLevel || null);
-					this.state = State.IDLE;
-				}
-			}
+			case State.FRAG_LOADING_WAITING_RETRY: this.checkRetryDate();
 		}
 		if (this.state === State.IDLE) this.doTickIdle();
 		this.onTickEnd();
 	}
 	onTickEnd() {
-		var _this$media2;
+		var _this$media;
 		super.onTickEnd();
-		if ((_this$media2 = this.media) != null && _this$media2.readyState && this.media.seeking === false) this.lastCurrentTime = this.media.currentTime;
+		if ((_this$media = this.media) != null && _this$media.readyState && this.media.seeking === false) this.lastCurrentTime = this.media.currentTime;
 		this.checkFragmentChanged();
 	}
 	doTickIdle() {
@@ -24825,6 +25578,7 @@ var StreamController = class extends BaseStreamController {
 			frag = this.getNextFragmentLoopLoading(frag, levelDetails, bufferInfo, PlaylistLevelType.MAIN, maxBufLen);
 		}
 		if (!frag) return;
+		if (this.exceedsMaxBuffer(bufferInfo, maxBufLen, frag)) return;
 		if (frag.initSegment && !frag.initSegment.data && !this.bitrateTest) frag = frag.initSegment;
 		this.loadFragment(frag, levelInfo, targetBufferTime);
 	}
@@ -24848,6 +25602,10 @@ var StreamController = class extends BaseStreamController {
 	immediateLevelSwitch() {
 		this.abortCurrentFrag();
 		this.flushMainBuffer(0, Number.POSITIVE_INFINITY);
+		if (this.altAudio !== 0) {
+			var _this$getLevelDetails;
+			if ((((_this$getLevelDetails = this.getLevelDetails()) == null ? void 0 : _this$getLevelDetails.fragmentStart) || 0) > this.lastCurrentTime) super.flushMainBuffer(0, Number.POSITIVE_INFINITY, "audio");
+		}
 	}
 	nextLevelSwitch() {
 		const { levels, media } = this;
@@ -24930,13 +25688,13 @@ var StreamController = class extends BaseStreamController {
 	onManifestParsed(event, data) {
 		let aac = false;
 		let heaac = false;
-		data.levels.forEach((level) => {
-			const codec = level.audioCodec;
+		for (let i = 0; i < data.levels.length; i++) {
+			const codec = data.levels[i].audioCodec;
 			if (codec) {
 				aac = aac || codec.indexOf("mp4a.40.2") !== -1;
 				heaac = heaac || codec.indexOf("mp4a.40.5") !== -1;
 			}
-		});
+		}
 		this.audioCodecSwitch = aac && heaac && !changeTypeSupported();
 		if (this.audioCodecSwitch) this.log("Both AAC/HE-AAC audio found in levels; declaring level codec as HE-AAC");
 		this.levels = data.levels;
@@ -25002,7 +25760,7 @@ var StreamController = class extends BaseStreamController {
 					if (this.config.liveSyncMode === "buffered") {
 						var _bufferInfo$buffered;
 						const bufferInfo = BufferHelper.bufferInfo(media, liveSyncPosition, 0);
-						if (!(bufferInfo != null && (_bufferInfo$buffered = bufferInfo.buffered) != null && _bufferInfo$buffered.length)) {
+						if (!((_bufferInfo$buffered = bufferInfo.buffered) != null && _bufferInfo$buffered.length)) {
 							media.currentTime = liveSyncPosition;
 							return;
 						}
@@ -25050,7 +25808,7 @@ var StreamController = class extends BaseStreamController {
 	}
 	onAudioTrackSwitching(event, data) {
 		const hls = this.hls;
-		const fromAltAudio = this.altAudio === 2;
+		const fromAltAudio = this.altAudio !== 0;
 		if (!useAlternateAudio(data.url, hls)) {
 			if (this.mediaBuffer !== this.media) {
 				this.log("Switching on main audio, use media.buffered to schedule main fragment loading");
@@ -25065,10 +25823,11 @@ var StreamController = class extends BaseStreamController {
 				this.resetLoadingState();
 			} else if (this.audioOnly) this.resetTransmuxer();
 			if (fromAltAudio) {
+				this.altAudio = 0;
 				this.fragmentTracker.removeAllFragments();
 				hls.once(Events.BUFFER_FLUSHED, () => {
-					var _this$hls;
-					(_this$hls = this.hls) == null || _this$hls.trigger(Events.AUDIO_TRACK_SWITCHED, data);
+					if (!this.hls) return;
+					this.hls.trigger(Events.AUDIO_TRACK_SWITCHED, data);
 				});
 				hls.trigger(Events.BUFFER_FLUSHING, {
 					startOffset: 0,
@@ -25166,7 +25925,10 @@ var StreamController = class extends BaseStreamController {
 				break;
 			case ErrorDetails.BUFFER_FULL_ERROR:
 				if (data.parent !== "main") return;
-				if (this.reduceLengthAndFlushBuffer(data)) this.flushMainBuffer(0, Number.POSITIVE_INFINITY);
+				if (this.reduceLengthAndFlushBuffer(data)) {
+					if (!this.config.interstitialsController && this.config.assetPlayerId) this._hasEnoughToStart = true;
+					else this.flushMainBuffer(0, Number.POSITIVE_INFINITY);
+				}
 				break;
 			case ErrorDetails.INTERNAL_EXCEPTION: this.recoverWorkerError(data);
 		}
@@ -25249,10 +26011,13 @@ var StreamController = class extends BaseStreamController {
 			stats.parsing.start = stats.parsing.end = stats.buffering.start = stats.buffering.end = self.performance.now();
 			hls.trigger(Events.FRAG_LOADED, data);
 			frag.bitrateTest = false;
+		}).catch((reason) => {
+			if (this.state === State.STOPPED || this.state === State.ERROR) return;
+			this.warn(reason);
+			this.resetFragmentLoading(fragment);
 		});
 	}
 	_handleTransmuxComplete(transmuxResult) {
-		var _id3$samples;
 		const id = this.playlistType;
 		const { hls } = this;
 		const { remuxResult, chunkMeta } = transmuxResult;
@@ -25271,28 +26036,33 @@ var StreamController = class extends BaseStreamController {
 		}
 		this.state = State.PARSING;
 		if (initSegment) {
-			if (initSegment != null && initSegment.tracks) {
+			const tracks = initSegment.tracks;
+			if (tracks) {
 				const mapFragment = frag.initSegment || frag;
-				this._bufferInitSegment(level, initSegment.tracks, mapFragment, chunkMeta);
+				if (this.unhandledEncryptionError(initSegment, frag)) return;
+				this._bufferInitSegment(level, tracks, mapFragment, chunkMeta);
 				hls.trigger(Events.FRAG_PARSING_INIT_SEGMENT, {
 					frag: mapFragment,
 					id,
-					tracks: initSegment.tracks
+					tracks
 				});
 			}
 			const baseTime = initSegment.initPTS;
 			const timescale = initSegment.timescale;
 			const initPTS = this.initPTS[frag.cc];
 			if (isFiniteNumber(baseTime) && (!initPTS || initPTS.baseTime !== baseTime || initPTS.timescale !== timescale)) {
+				const trackId = initSegment.trackId;
 				this.initPTS[frag.cc] = {
 					baseTime,
-					timescale
+					timescale,
+					trackId
 				};
 				hls.trigger(Events.INIT_PTS_FOUND, {
 					frag,
 					id,
 					initPTS: baseTime,
-					timescale
+					timescale,
+					trackId
 				});
 			}
 		}
@@ -25342,7 +26112,7 @@ var StreamController = class extends BaseStreamController {
 			frag.setElementaryStreamInfo(ElementaryStreamTypes.AUDIO, startPTS, endPTS, startDTS, endDTS);
 			this.bufferFragmentData(audio, frag, part, chunkMeta);
 		}
-		if (details && id3 != null && (_id3$samples = id3.samples) != null && _id3$samples.length) {
+		if (details && id3 != null && id3.samples.length) {
 			const emittedID3 = {
 				id,
 				frag,
@@ -25480,15 +26250,15 @@ var StreamController = class extends BaseStreamController {
 		return -1;
 	}
 	get currentFrag() {
-		var _this$media3;
+		var _this$media2;
 		if (this.fragPlaying) return this.fragPlaying;
-		const currentTime = ((_this$media3 = this.media) == null ? void 0 : _this$media3.currentTime) || this.lastCurrentTime;
+		const currentTime = ((_this$media2 = this.media) == null ? void 0 : _this$media2.currentTime) || this.lastCurrentTime;
 		if (isFiniteNumber(currentTime)) return this.getAppendedFrag(currentTime);
 		return null;
 	}
 	get currentProgramDateTime() {
-		var _this$media4;
-		const currentTime = ((_this$media4 = this.media) == null ? void 0 : _this$media4.currentTime) || this.lastCurrentTime;
+		var _this$media3;
+		const currentTime = ((_this$media3 = this.media) == null ? void 0 : _this$media3.currentTime) || this.lastCurrentTime;
 		if (isFiniteNumber(currentTime)) {
 			const details = this.getLevelDetails();
 			const frag = this.currentFrag || (details ? findFragmentByPTS(null, details.fragments, currentTime) : null);
@@ -25516,16 +26286,17 @@ var StreamController = class extends BaseStreamController {
 		return this._forceStartLoad;
 	}
 };
-var KeyLoader = class {
-	constructor(config) {
+var KeyLoader = class extends Logger {
+	constructor(config, logger) {
+		super("key-loader", logger);
 		this.config = void 0;
-		this.keyUriToKeyInfo = {};
+		this.keyIdToKeyInfo = {};
 		this.emeController = null;
 		this.config = config;
 	}
 	abort(type) {
-		for (const uri in this.keyUriToKeyInfo) {
-			const loader = this.keyUriToKeyInfo[uri].loader;
+		for (const id in this.keyIdToKeyInfo) {
+			const loader = this.keyIdToKeyInfo[id].loader;
 			if (loader) {
 				var _loader$context;
 				if (type && type !== ((_loader$context = loader.context) == null ? void 0 : _loader$context.frag.type)) return;
@@ -25534,18 +26305,18 @@ var KeyLoader = class {
 		}
 	}
 	detach() {
-		for (const uri in this.keyUriToKeyInfo) {
-			const keyInfo = this.keyUriToKeyInfo[uri];
-			if (keyInfo.mediaKeySessionContext || keyInfo.decryptdata.isCommonEncryption) delete this.keyUriToKeyInfo[uri];
+		for (const id in this.keyIdToKeyInfo) {
+			const keyInfo = this.keyIdToKeyInfo[id];
+			if (keyInfo.mediaKeySessionContext || keyInfo.decryptdata.isCommonEncryption) delete this.keyIdToKeyInfo[id];
 		}
 	}
 	destroy() {
 		this.detach();
-		for (const uri in this.keyUriToKeyInfo) {
-			const loader = this.keyUriToKeyInfo[uri].loader;
+		for (const id in this.keyIdToKeyInfo) {
+			const loader = this.keyIdToKeyInfo[id].loader;
 			if (loader) loader.destroy();
 		}
-		this.keyUriToKeyInfo = {};
+		this.keyIdToKeyInfo = {};
 	}
 	createKeyLoadError(frag, details = ErrorDetails.KEY_LOAD_ERROR, error, networkDetails, response) {
 		return new LoadError({
@@ -25587,12 +26358,13 @@ var KeyLoader = class {
 		if (keySystemFormat) frag.setKeyFormat(keySystemFormat);
 		const decryptdata = frag.decryptdata;
 		if (!decryptdata) {
-			const error = new Error(keySystemFormat ? `Expected frag.decryptdata to be defined after setting format ${keySystemFormat}` : "Missing decryption data on fragment in onKeyLoading");
+			const error = new Error(keySystemFormat ? `Expected frag.decryptdata to be defined after setting format ${keySystemFormat}` : `Missing decryption data on fragment in onKeyLoading (emeEnabled with controller: ${this.emeController && this.config.emeEnabled})`);
 			return Promise.reject(this.createKeyLoadError(frag, ErrorDetails.KEY_LOAD_ERROR, error));
 		}
 		const uri = decryptdata.uri;
 		if (!uri) return Promise.reject(this.createKeyLoadError(frag, ErrorDetails.KEY_LOAD_ERROR, new Error(`Invalid key URI: "${uri}"`)));
-		let keyInfo = this.keyUriToKeyInfo[uri];
+		const id = getKeyId(decryptdata);
+		let keyInfo = this.keyIdToKeyInfo[id];
 		if ((_keyInfo = keyInfo) != null && _keyInfo.decryptdata.key) {
 			decryptdata.key = keyInfo.decryptdata.key;
 			return Promise.resolve({
@@ -25600,29 +26372,25 @@ var KeyLoader = class {
 				keyInfo
 			});
 		}
-		if ((_keyInfo2 = keyInfo) != null && _keyInfo2.keyLoadPromise) {
-			var _keyInfo$mediaKeySess;
-			switch ((_keyInfo$mediaKeySess = keyInfo.mediaKeySessionContext) == null ? void 0 : _keyInfo$mediaKeySess.keyStatus) {
-				case void 0:
-				case "status-pending":
-				case "usable":
-				case "usable-in-future": return keyInfo.keyLoadPromise.then((keyLoadedData) => {
-					decryptdata.key = keyLoadedData.keyInfo.decryptdata.key;
-					return {
-						frag,
-						keyInfo
-					};
-				});
-			}
+		if (this.emeController && (_keyInfo2 = keyInfo) != null && _keyInfo2.keyLoadPromise) switch (this.emeController.getKeyStatus(keyInfo.decryptdata)) {
+			case "usable":
+			case "usable-in-future": return keyInfo.keyLoadPromise.then((keyLoadedData) => {
+				const { keyInfo } = keyLoadedData;
+				decryptdata.key = keyInfo.decryptdata.key;
+				return {
+					frag,
+					keyInfo
+				};
+			});
 		}
-		keyInfo = this.keyUriToKeyInfo[uri] = {
+		this.log(`${this.keyIdToKeyInfo[id] ? "Rel" : "L"}oading${decryptdata.keyId ? " keyId: " + arrayToHex(decryptdata.keyId) : ""} URI: ${decryptdata.uri} from ${frag.type} ${frag.level}`);
+		keyInfo = this.keyIdToKeyInfo[id] = {
 			decryptdata,
 			keyLoadPromise: null,
 			loader: null,
 			mediaKeySessionContext: null
 		};
 		switch (decryptdata.method) {
-			case "ISO-23001-7":
 			case "SAMPLE-AES":
 			case "SAMPLE-AES-CENC":
 			case "SAMPLE-AES-CTR":
@@ -25640,12 +26408,28 @@ var KeyLoader = class {
 			keyInfo
 		};
 		if (this.emeController && this.config.emeEnabled) {
-			const keySessionContextPromise = this.emeController.loadKey(keyLoadedData);
-			if (keySessionContextPromise) return (keyInfo.keyLoadPromise = keySessionContextPromise.then((keySessionContext) => {
+			var _frag$initSegment;
+			if (!keyInfo.decryptdata.keyId && (_frag$initSegment = frag.initSegment) != null && _frag$initSegment.data) {
+				const keyIds = parseKeyIdsFromTenc(frag.initSegment.data);
+				if (keyIds.length) {
+					let keyId = keyIds[0];
+					if (keyId.some((b) => b !== 0)) {
+						this.log(`Using keyId found in init segment ${arrayToHex(keyId)}`);
+						LevelKey.setKeyIdForUri(keyInfo.decryptdata.uri, keyId);
+					} else {
+						keyId = LevelKey.addKeyIdForUri(keyInfo.decryptdata.uri);
+						this.log(`Generating keyId to patch media ${arrayToHex(keyId)}`);
+					}
+					keyInfo.decryptdata.keyId = keyId;
+				}
+			}
+			if (!keyInfo.decryptdata.keyId && !isMediaFragment(frag)) return Promise.resolve(keyLoadedData);
+			return (keyInfo.keyLoadPromise = this.emeController.loadKey(keyLoadedData).then((keySessionContext) => {
 				keyInfo.mediaKeySessionContext = keySessionContext;
 				return keyLoadedData;
 			})).catch((error) => {
 				keyInfo.keyLoadPromise = null;
+				if ("data" in error) error.data.frag = frag;
 				throw error;
 			});
 		}
@@ -25673,8 +26457,9 @@ var KeyLoader = class {
 			};
 			keyLoader.load(loaderContext, loaderConfig, {
 				onSuccess: (response, stats, context, networkDetails) => {
-					const { frag, keyInfo, url: uri } = context;
-					if (!frag.decryptdata || keyInfo !== this.keyUriToKeyInfo[uri]) return reject(this.createKeyLoadError(frag, ErrorDetails.KEY_LOAD_ERROR, new Error("after key load, decryptdata unset or changed"), networkDetails));
+					const { frag, keyInfo } = context;
+					const id = getKeyId(keyInfo.decryptdata);
+					if (!frag.decryptdata || keyInfo !== this.keyIdToKeyInfo[id]) return reject(this.createKeyLoadError(frag, ErrorDetails.KEY_LOAD_ERROR, new Error("after key load, decryptdata unset or changed"), networkDetails));
 					keyInfo.decryptdata.key = frag.decryptdata.key = new Uint8Array(response.data);
 					frag.keyLoader = null;
 					keyInfo.loader = null;
@@ -25708,10 +26493,18 @@ var KeyLoader = class {
 			frag.keyLoader = null;
 			keyInfo.loader = null;
 		}
-		delete this.keyUriToKeyInfo[uri];
+		const id = getKeyId(keyInfo.decryptdata) || uri;
+		delete this.keyIdToKeyInfo[id];
 		if (loader) loader.destroy();
 	}
 };
+function getKeyId(decryptdata) {
+	if (decryptdata.keyFormat !== KeySystemFormats.FAIRPLAY) {
+		const keyId = decryptdata.keyId;
+		if (keyId) return arrayToHex(keyId);
+	}
+	return decryptdata.uri;
+}
 function mapContextToLevelType(context) {
 	const { type } = context;
 	switch (type) {
@@ -25894,10 +26687,6 @@ var PlaylistLoader = class {
 				const loader = this.getInternalLoader(context);
 				this.resetInternalLoader(context.type);
 				const string = response.data;
-				if (string.indexOf("#EXTM3U") !== 0) {
-					this.handleManifestParsingError(response, context, new Error("no EXTM3U delimiter"), networkDetails || null, stats);
-					return;
-				}
 				stats.parsing.start = performance.now();
 				if (M3U8Parser.isMediaPlaylist(string) || context.type !== PlaylistContextType.MANIFEST) this.handleTrackOrLevelPlaylist(response, stats, context, networkDetails || null, loader);
 				else this.handleMasterPlaylist(response, stats, context, networkDetails);
@@ -25924,11 +26713,31 @@ var PlaylistLoader = class {
 		const url = getResponseUrl(response, context);
 		const parsedResult = M3U8Parser.parseMasterPlaylist(string, url);
 		if (parsedResult.playlistParsingError) {
+			stats.parsing.end = performance.now();
 			this.handleManifestParsingError(response, context, parsedResult.playlistParsingError, networkDetails, stats);
 			return;
 		}
 		const { contentSteering, levels, sessionData, sessionKeys, startTimeOffset, variableList } = parsedResult;
 		this.variableList = variableList;
+		levels.forEach((levelParsed) => {
+			const { unknownCodecs } = levelParsed;
+			if (unknownCodecs) {
+				const { preferManagedMediaSource } = this.hls.config;
+				let { audioCodec, videoCodec } = levelParsed;
+				for (let i = unknownCodecs.length; i--;) {
+					const unknownCodec = unknownCodecs[i];
+					if (areCodecsMediaSourceSupported(unknownCodec, "audio", preferManagedMediaSource)) {
+						levelParsed.audioCodec = audioCodec = audioCodec ? `${audioCodec},${unknownCodec}` : unknownCodec;
+						sampleEntryCodesISO.audio[audioCodec.substring(0, 4)] = 2;
+						unknownCodecs.splice(i, 1);
+					} else if (areCodecsMediaSourceSupported(unknownCodec, "video", preferManagedMediaSource)) {
+						levelParsed.videoCodec = videoCodec = videoCodec ? `${videoCodec},${unknownCodec}` : unknownCodec;
+						sampleEntryCodesISO.video[videoCodec.substring(0, 4)] = 2;
+						unknownCodecs.splice(i, 1);
+					}
+				}
+			}
+		});
 		const { AUDIO: audioTracks = [], SUBTITLES: subtitles, "CLOSED-CAPTIONS": captions } = M3U8Parser.parseMasterPlaylistMedia(string, url, parsedResult);
 		if (audioTracks.length) {
 			if (!audioTracks.some((audioTrack) => !audioTrack.url) && levels[0].audioCodec && !levels[0].attrs.AUDIO) {
@@ -26056,32 +26865,13 @@ var PlaylistLoader = class {
 	}
 	handlePlaylistLoaded(levelDetails, response, stats, context, networkDetails, loader) {
 		const hls = this.hls;
-		const { type, level, id, groupId, deliveryDirectives } = context;
+		const { type, level, levelOrTrack, id, groupId, deliveryDirectives } = context;
 		const url = getResponseUrl(response, context);
 		const parent = mapContextToLevelType(context);
-		const levelIndex = typeof context.level === "number" && parent === PlaylistLevelType.MAIN ? level : void 0;
-		if (!levelDetails.fragments.length) {
-			const _error = levelDetails.playlistParsingError = new Error("No Segments found in Playlist");
-			hls.trigger(Events.ERROR, {
-				type: ErrorTypes.NETWORK_ERROR,
-				details: ErrorDetails.LEVEL_EMPTY_ERROR,
-				fatal: false,
-				url,
-				error: _error,
-				reason: _error.message,
-				response,
-				context,
-				level: levelIndex,
-				parent,
-				networkDetails,
-				stats
-			});
-			return;
-		}
-		if (!levelDetails.targetduration) levelDetails.playlistParsingError = new Error("Missing Target Duration");
+		let levelIndex = typeof context.level === "number" && parent === PlaylistLevelType.MAIN ? level : void 0;
 		const error = levelDetails.playlistParsingError;
 		if (error) {
-			this.hls.logger.warn(error);
+			this.hls.logger.warn(`${error} ${levelDetails.url}`);
 			if (!hls.config.ignorePlaylistParsingErrors) {
 				hls.trigger(Events.ERROR, {
 					type: ErrorTypes.NETWORK_ERROR,
@@ -26101,6 +26891,24 @@ var PlaylistLoader = class {
 			}
 			levelDetails.playlistParsingError = null;
 		}
+		if (!levelDetails.fragments.length) {
+			const _error = levelDetails.playlistParsingError = new Error("No Segments found in Playlist");
+			hls.trigger(Events.ERROR, {
+				type: ErrorTypes.NETWORK_ERROR,
+				details: ErrorDetails.LEVEL_EMPTY_ERROR,
+				fatal: false,
+				url,
+				error: _error,
+				reason: _error.message,
+				response,
+				context,
+				level: levelIndex,
+				parent,
+				networkDetails,
+				stats
+			});
+			return;
+		}
 		if (levelDetails.live && loader) {
 			if (loader.getCacheAge) levelDetails.ageHeader = loader.getCacheAge() || 0;
 			if (!loader.getCacheAge || isNaN(levelDetails.ageHeader)) levelDetails.ageHeader = 0;
@@ -26108,9 +26916,16 @@ var PlaylistLoader = class {
 		switch (type) {
 			case PlaylistContextType.MANIFEST:
 			case PlaylistContextType.LEVEL:
+				if (levelIndex) {
+					if (!levelOrTrack) levelIndex = 0;
+					else if (levelOrTrack !== hls.levels[levelIndex]) {
+						const updatedIndex = hls.levels.indexOf(levelOrTrack);
+						if (updatedIndex > -1) levelIndex = updatedIndex;
+					}
+				}
 				hls.trigger(Events.LEVEL_LOADED, {
 					details: levelDetails,
-					levelInfo: context.levelOrTrack || hls.levels[0],
+					levelInfo: levelOrTrack || hls.levels[0],
 					level: levelIndex || 0,
 					id: id || 0,
 					stats,
@@ -26122,7 +26937,7 @@ var PlaylistLoader = class {
 			case PlaylistContextType.AUDIO_TRACK:
 				hls.trigger(Events.AUDIO_TRACK_LOADED, {
 					details: levelDetails,
-					track: context.levelOrTrack,
+					track: levelOrTrack,
 					id: id || 0,
 					groupId: groupId || "",
 					stats,
@@ -26132,7 +26947,7 @@ var PlaylistLoader = class {
 				break;
 			case PlaylistContextType.SUBTITLE_TRACK: hls.trigger(Events.SUBTITLE_TRACK_LOADED, {
 				details: levelDetails,
-				track: context.levelOrTrack,
+				track: levelOrTrack,
 				id: id || 0,
 				groupId: groupId || "",
 				stats,
@@ -26220,7 +27035,7 @@ var Hls = class Hls {
 		const contentSteering = _ContentSteeringController ? new _ContentSteeringController(this) : null;
 		const levelController = this.levelController = new LevelController(this, contentSteering);
 		const id3TrackController = new ID3TrackController(this);
-		const keyLoader = new KeyLoader(this.config);
+		const keyLoader = new KeyLoader(this.config, this.logger);
 		const streamController = this.streamController = new StreamController(this, fragmentTracker, keyLoader);
 		const gapController = this.gapController = new GapController(this, fragmentTracker);
 		capLevelController.setStreamController(streamController);
@@ -26696,8 +27511,7 @@ var Hls = class Hls {
 	}
 };
 Hls.defaultConfig = void 0;
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/airplay-bridge.js
+// node_modules/@videojs/hlsjs-video/dist/default/airplay-bridge.js
 function HlsJsAirPlayMixin(BaseClass) {
 	class HlsJsAirPlay extends BaseClass {
 		#sourceEl = null;
@@ -26752,8 +27566,7 @@ function HlsJsAirPlayMixin(BaseClass) {
 	}
 	return HlsJsAirPlay;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/cap-level.js
+// node_modules/@videojs/hlsjs-video/dist/default/cap-level.js
 var DEFAULT_MIN_AUTO_RESOLUTION = "720p";
 function resolutionToPixelArea(resolution) {
 	if (resolution === void 0) return Number.POSITIVE_INFINITY;
@@ -26847,8 +27660,282 @@ function createCapLevelController(policy, BaseController = Hls.DefaultConfig.cap
 		#onLevelsChanged = () => this.apply();
 	};
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/drm.js
+// node_modules/@videojs/hlsjs-video/dist/default/request-credentials.js
+function isCredentialed(crossOrigin) {
+	return crossOrigin?.toLowerCase() === "use-credentials";
+}
+function withRequestCredentials(config, crossOrigin) {
+	const { xhrSetup, fetchSetup } = config;
+	return {
+		async xhrSetup(xhr, url) {
+			if (isCredentialed(crossOrigin())) xhr.withCredentials = true;
+			await xhrSetup?.(xhr, url);
+		},
+		fetchSetup(context, initParams) {
+			if (isCredentialed(crossOrigin())) initParams.credentials = "include";
+			return fetchSetup ? fetchSetup(context, initParams) : new Request(context.url, initParams);
+		}
+	};
+}
+// node_modules/@videojs/spf/dist/default/media/dom/text/chapters-tracks.js
+var SPF_CHAPTERS_TRACK_SELECTOR = "track[data-src-chapters-track]";
+var OPEN_CHAPTER_END = Number.MAX_SAFE_INTEGER;
+function orderLanguages(chapters, preferredLanguage) {
+	const languages = [];
+	for (const chapter of chapters) for (const language of Object.keys(chapter.titles)) if (!languages.includes(language)) languages.push(language);
+	const lead = [preferredLanguage, "und"].find((language) => language !== void 0 && languages.includes(language));
+	if (lead) {
+		languages.splice(languages.indexOf(lead), 1);
+		languages.unshift(lead);
+	}
+	return languages;
+}
+function onceSettled(el, callback) {
+	if (el.readyState >= HTMLTrackElement.LOADED) {
+		callback();
+		return;
+	}
+	const settle = () => {
+		el.removeEventListener("load", settle);
+		el.removeEventListener("error", settle);
+		callback();
+	};
+	el.addEventListener("load", settle);
+	el.addEventListener("error", settle);
+}
+function addChaptersTracksToMedia(mediaElement, chapters, { preferredLanguage } = {}) {
+	for (const language of orderLanguages(chapters, preferredLanguage)) {
+		const el = document.createElement("track");
+		el.kind = "chapters";
+		el.srclang = language;
+		el.toggleAttribute("data-src-chapters-track", true);
+		mediaElement.appendChild(el);
+		el.track.mode = "hidden";
+		onceSettled(el, () => {
+			if (el.parentNode !== mediaElement) return;
+			el.track.mode = "disabled";
+			for (const chapter of chapters) {
+				const title = chapter.titles[language];
+				if (title === void 0) continue;
+				el.track.addCue(new VTTCue(chapter.startTime, chapter.endTime ?? OPEN_CHAPTER_END, title));
+			}
+			el.track.mode = "hidden";
+		});
+	}
+}
+function removeAllChaptersTracksFromMedia(mediaElement) {
+	const elements = mediaElement.querySelectorAll(SPF_CHAPTERS_TRACK_SELECTOR);
+	for (const el of elements) el.remove();
+}
+// node_modules/@videojs/spf/dist/default/network/fetch.js
+async function fetchResolvable(addressable, options) {
+	const headers = new Headers(options?.headers);
+	if (addressable.byteRange) {
+		const { start, end } = addressable.byteRange;
+		headers.set("Range", `bytes=${start}-${end}`);
+	}
+	const request = new Request(addressable.url, {
+		method: "GET",
+		...options,
+		headers
+	});
+	return fetch(request);
+}
+function getResponseText(response) {
+	return response.text();
+}
+// node_modules/@videojs/spf/dist/default/media/hls/resolve-url.js
+function resolveUrl$1(url, baseUrl) {
+	return new URL(url, baseUrl).href;
+}
+// node_modules/@videojs/spf/dist/default/media/hls/parse-json-chapters.js
+var APPLE_HLS_CHAPTERS_DATA_ID = "com.apple.hls.chapters";
+function parseHlsJsonChapters(document, baseUrl) {
+	return document.map((entry, index) => {
+		const startTime = entry["start-time"];
+		const endTime = entry.duration !== void 0 ? startTime + entry.duration : document[index + 1]?.["start-time"];
+		const chapter = {
+			startTime,
+			titles: Object.fromEntries((entry.titles ?? []).map(({ language, title }) => [language, title]))
+		};
+		if (endTime !== void 0) chapter.endTime = endTime;
+		if (entry.images) chapter.images = entry.images.map((image) => ({
+			category: image["image-category"],
+			width: image["pixel-width"],
+			height: image["pixel-height"],
+			url: resolveUrl$1(image.url, baseUrl)
+		}));
+		if (entry.metadata) chapter.metadata = entry.metadata;
+		return chapter;
+	});
+}
+// node_modules/@videojs/spf/dist/default/media/dom/text/load-chapters-tracks.js
+async function fetchHlsJsonChapters(url, signal, credentials) {
+	try {
+		const response = await fetchResolvable({ url }, {
+			signal,
+			credentials
+		});
+		if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+		return parseHlsJsonChapters(JSON.parse(await getResponseText(response)), response.url || url);
+	} catch (error) {
+		if (!signal.aborted && !isAbortError(error)) console.warn(`[loadChaptersTracks] Failed to load the chapters document at ${url}`, error);
+		return [];
+	}
+}
+function loadChaptersTracks(mediaElement, url, signal, { credentials, ...options } = {}) {
+	if (signal.aborted) return;
+	signal.addEventListener("abort", () => removeAllChaptersTracksFromMedia(mediaElement), { once: true });
+	fetchHlsJsonChapters(url, signal, credentials).then((chapters) => {
+		if (signal.aborted) return;
+		addChaptersTracksToMedia(mediaElement, chapters, options);
+	});
+}
+// node_modules/@videojs/spf/dist/default/media/hls/parse-attributes.js
+function parseAttributeList(line) {
+	const attributes = new Map();
+	for (const match of line.matchAll(/([A-Z0-9-]+)=(?:"([^"]*)"|([^,]*))/g)) {
+		const key = match[1];
+		const value = match[2] ?? match[3] ?? "";
+		if (key) attributes.set(key, value);
+	}
+	return attributes;
+}
+function parseResolution(value) {
+	const match = /^(\d+)x(\d+)$/.exec(value);
+	if (!match) return null;
+	return {
+		width: Number.parseInt(match[1], 10),
+		height: Number.parseInt(match[2], 10)
+	};
+}
+function parseFrameRate(value) {
+	const fps = Number.parseFloat(value);
+	if (Number.isNaN(fps) || fps <= 0) return void 0;
+	if (Math.abs(fps - 23.976) < .01) return {
+		frameRateNumerator: 24e3,
+		frameRateDenominator: 1001
+	};
+	if (Math.abs(fps - 29.97) < .01) return {
+		frameRateNumerator: 3e4,
+		frameRateDenominator: 1001
+	};
+	if (Math.abs(fps - 59.94) < .01) return {
+		frameRateNumerator: 6e4,
+		frameRateDenominator: 1001
+	};
+	if (fps % 1 === 0) return { frameRateNumerator: Math.round(fps) };
+	return { frameRateNumerator: Math.round(fps) };
+}
+function createAttributeList(line) {
+	const map = parseAttributeList(line);
+	return {
+		get(key) {
+			return map.get(key);
+		},
+		getInt(key, defaultValue) {
+			const value = map.get(key);
+			if (value === void 0) return defaultValue;
+			const parsed = Number.parseInt(value, 10);
+			return Number.isNaN(parsed) ? defaultValue : parsed;
+		},
+		getFloat(key, defaultValue) {
+			const value = map.get(key);
+			if (value === void 0) return defaultValue;
+			const parsed = Number.parseFloat(value);
+			return Number.isNaN(parsed) ? defaultValue : parsed;
+		},
+		getBool(key) {
+			return map.get(key) === "YES";
+		},
+		getResolution(key) {
+			const value = map.get(key);
+			if (!value) return void 0;
+			return parseResolution(value) ?? void 0;
+		},
+		getFrameRate(key) {
+			const value = map.get(key);
+			if (!value) return void 0;
+			return parseFrameRate(value);
+		}
+	};
+}
+function matchTag(line, tag) {
+	const prefix = `#${tag}:`;
+	if (!line.startsWith(prefix)) return null;
+	return createAttributeList(line.slice(prefix.length));
+}
+// node_modules/@videojs/spf/dist/default/media/hls/session-data.js
+function parseSessionData(attributes, baseUrl) {
+	const dataId = attributes.get("DATA-ID");
+	const value = attributes.get("VALUE");
+	const uri = attributes.get("URI");
+	if (!dataId || value === void 0 && uri === void 0) return void 0;
+	const language = attributes.get("LANGUAGE");
+	const entry = { dataId };
+	if (value !== void 0) entry.value = value;
+	if (uri !== void 0) {
+		entry.uri = resolveUrl$1(uri, baseUrl);
+		entry.format = attributes.get("FORMAT") === "RAW" ? "RAW" : "JSON";
+	}
+	if (language) entry.language = language;
+	return entry;
+}
+function findSessionDataUri(playlist, dataId, baseUrl) {
+	for (const line of playlist.split(/\r?\n/)) {
+		const attributes = matchTag(line.trim(), "EXT-X-SESSION-DATA");
+		const entry = attributes && parseSessionData(attributes, baseUrl);
+		if (entry?.dataId === dataId && entry.uri) return entry.uri;
+	}
+}
+// node_modules/@videojs/hlsjs-video/dist/default/chapters.js
+function HlsJsChaptersMixin(BaseClass) {
+	class HlsJsChapters extends BaseClass {
+		#chaptersUrl = null;
+		#chapters = null;
+		constructor(...args) {
+			super(...args);
+			const { engine } = this;
+			if (!engine) return;
+			engine.on(Hls.Events.MANIFEST_LOADING, () => this.#reset());
+			engine.on(Hls.Events.MANIFEST_LOADED, (_event, data) => {
+				const uri = data.sessionData?.[APPLE_HLS_CHAPTERS_DATA_ID]?.URI;
+				this.#reset();
+				this.#chaptersUrl = isString(uri) && uri ? resolveUrl(uri, data.url) : null;
+				this.#load();
+			});
+			engine.on(Hls.Events.MEDIA_ATTACHED, () => this.#load());
+			engine.on(Hls.Events.MEDIA_DETACHED, () => this.#stop());
+			engine.on(Hls.Events.DESTROYING, () => this.#reset());
+		}
+		#load() {
+			const target = this.target;
+			if (!target || !this.#chaptersUrl || this.#chapters) return;
+			this.#chapters = new AbortController();
+			loadChaptersTracks(target, this.#chaptersUrl, this.#chapters.signal, {
+				preferredLanguage: this.engine?.config.subtitlePreference?.lang,
+				credentials: isCredentialed(target.crossOrigin) ? "include" : void 0
+			});
+		}
+		#stop() {
+			this.#chapters?.abort();
+			this.#chapters = null;
+		}
+		#reset() {
+			this.#chaptersUrl = null;
+			this.#stop();
+		}
+	}
+	return HlsJsChapters;
+}
+function resolveUrl(uri, baseUrl) {
+	try {
+		return new URL(uri, baseUrl).href;
+	} catch {
+		return null;
+	}
+}
+// node_modules/@videojs/hlsjs-video/dist/default/drm.js
 var HARDWARE_ROBUSTNESS = "HW_SECURE_ALL";
 function setupDrm(engine) {
 	if (!engine.config.emeEnabled) return;
@@ -26871,14 +27958,12 @@ function withHardwareRobustness(configurations) {
 		};
 	}), ...configurations];
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/bridge-events.js
+// node_modules/@videojs/media/dist/default/core/bridge-events.js
 function bridgeEvents(source, target) {
 	if (!source.dispatchEvent) return;
 	source.dispatchEvent = (event) => target.dispatchEvent(new event.constructor(event.type, event));
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-error.js
+// node_modules/@videojs/media/dist/default/core/media-error.js
 var MediaError = class MediaError extends Error {
 	static MEDIA_ERR_ABORTED = 1;
 	static MEDIA_ERR_NETWORK = 2;
@@ -26907,8 +27992,7 @@ var MediaError = class MediaError extends Error {
 		if (!this.message) this.message = MediaError.defaultMessages[this.code] ?? "";
 	}
 };
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/errors.js
+// node_modules/@videojs/hlsjs-video/dist/default/errors.js
 var hlsErrorTypeToCode = {
 	[Hls.ErrorTypes.NETWORK_ERROR]: MediaError.MEDIA_ERR_NETWORK,
 	[Hls.ErrorTypes.MEDIA_ERROR]: MediaError.MEDIA_ERR_DECODE,
@@ -26960,12 +28044,10 @@ function HlsJsErrorsMixin(BaseClass) {
 	}
 	return HlsJsErrors;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/live.js
+// node_modules/@videojs/hlsjs-video/dist/default/live.js
 function HlsJsLiveMixin(BaseClass) {
 	class HlsJsLive extends BaseClass {
 		#targetLiveWindow = NaN;
-		#liveEdgeStartOffset;
 		#seekToLiveAbort = null;
 		#seekToLivePending = false;
 		constructor(...args) {
@@ -26990,22 +28072,18 @@ function HlsJsLiveMixin(BaseClass) {
 			return this.#targetLiveWindow;
 		}
 		get liveEdgeStart() {
-			if (this.#liveEdgeStartOffset === void 0) return NaN;
+			if (Number.isNaN(this.#targetLiveWindow)) return NaN;
 			const { target } = this;
-			if (!target) return NaN;
-			const { seekable } = target;
-			if (!seekable.length) return NaN;
-			return seekable.end(seekable.length - 1) - this.#liveEdgeStartOffset;
+			if (!target?.seekable.length) return NaN;
+			return this.engine?.liveSyncPosition ?? NaN;
 		}
 		#derive(details) {
 			if (!details.live) return this.#reset();
 			const info = getStreamInfoFromHlsjsLevelDetails(details);
-			this.#liveEdgeStartOffset = info.liveEdgeStartOffset;
 			this.#updateConfig(info);
 			this.#setTargetLiveWindow(info.targetLiveWindow);
 		}
 		#reset() {
-			this.#liveEdgeStartOffset = void 0;
 			this.#setTargetLiveWindow(NaN);
 		}
 		#updateConfig({ streamType, lowLatency }) {
@@ -27055,16 +28133,10 @@ function HlsJsLiveMixin(BaseClass) {
 }
 var getStreamInfoFromHlsjsLevelDetails = (levelDetails) => {
 	const playlistType = levelDetails.type;
-	const streamType = toStreamTypeFromPlaylistType(playlistType);
-	const targetLiveWindow = toTargetLiveWindowFromPlaylistType(playlistType);
-	const lowLatency = !!levelDetails.partList?.length;
-	let liveEdgeStartOffset;
-	if (streamType === MediaStreamTypes.LIVE) liveEdgeStartOffset = lowLatency ? levelDetails.partHoldBack || levelDetails.partTarget * 2 : levelDetails.holdBack || levelDetails.targetduration * 3;
 	return {
-		streamType,
-		targetLiveWindow,
-		liveEdgeStartOffset,
-		lowLatency
+		streamType: toStreamTypeFromPlaylistType(playlistType),
+		targetLiveWindow: toTargetLiveWindowFromPlaylistType(playlistType),
+		lowLatency: !!levelDetails.partList?.length
 	};
 };
 var toStreamTypeFromPlaylistType = (playlistType) => {
@@ -27075,8 +28147,7 @@ var toTargetLiveWindowFromPlaylistType = (playlistType) => {
 	if (playlistType === "VOD") return NaN;
 	return 0;
 };
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/media-tracks.js
+// node_modules/@videojs/hlsjs-video/dist/default/media-tracks.js
 function getLevelKey(level) {
 	return `${level.url[0] ?? ""}|${level.width}x${level.height}|${level.videoCodec}|${level.bitrate}`;
 }
@@ -27157,7 +28228,7 @@ function HlsJsMediaTracksMixin(BaseClass) {
 			const { engine } = this;
 			if (!engine) return;
 			const level = this.videoRenditions.selectedIndex;
-			if (level !== engine.nextLevel) engine.nextLevel = level;
+			if (level !== engine.manualLevel) engine.nextLevel = level;
 		};
 		#teardown = () => {
 			const { engine } = this;
@@ -27187,8 +28258,7 @@ function HlsJsMediaTracksMixin(BaseClass) {
 	}
 	return HlsJsMediaTracks;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/metadata-tracks.js
+// node_modules/@videojs/hlsjs-video/dist/default/metadata-tracks.js
 function HlsJsMetadataTracksMixin(BaseClass) {
 	class HlsJsMetadataTracks extends BaseClass {
 		constructor(...args) {
@@ -27217,8 +28287,7 @@ function HlsJsMetadataTracksMixin(BaseClass) {
 	}
 	return HlsJsMetadataTracks;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/preload.js
+// node_modules/@videojs/hlsjs-video/dist/default/preload.js
 function HlsJsPreloadMixin(BaseClass) {
 	class HlsJsPreload extends BaseClass {
 		#preloadAbort = null;
@@ -27285,8 +28354,7 @@ function HlsJsPreloadMixin(BaseClass) {
 	}
 	return HlsJsPreload;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/stream-type.js
+// node_modules/@videojs/hlsjs-video/dist/default/stream-type.js
 function HlsJsStreamTypeMixin(BaseClass) {
 	class HlsJsStreamType extends BaseClass {
 		#streamType = MediaStreamTypes.UNKNOWN;
@@ -27323,16 +28391,22 @@ function HlsJsStreamTypeMixin(BaseClass) {
 	}
 	return HlsJsStreamType;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/text-tracks.js
+// node_modules/@videojs/hlsjs-video/dist/default/text-tracks.js
 var HLS_TRACK_ATTR = "data-removeondestroy";
 var TRACK_LOADED = 2;
 function withPreservedTextTracks(media, action) {
 	const snapshots = media ? snapshotTextTracks(media) : [];
 	try {
-		return action();
+		action();
 	} finally {
 		for (const snapshot of snapshots) restoreTextTrack(snapshot);
+	}
+}
+function removeHlsTextTracks(media) {
+	const trackEls = media?.querySelectorAll(`track[${HLS_TRACK_ATTR}]`) ?? [];
+	for (const trackEl of trackEls) {
+		trackEl.track.mode = "disabled";
+		trackEl.remove();
 	}
 }
 function snapshotTextTracks(media) {
@@ -27371,7 +28445,10 @@ function HlsJsTextTracksMixin(BaseClass) {
 		#disconnect = null;
 		constructor(...args) {
 			super(...args);
-			this.engine?.on(Hls.Events.MANIFEST_LOADING, () => this.#init());
+			this.engine?.on(Hls.Events.MANIFEST_LOADING, () => {
+				removeHlsTextTracks(this.target);
+				this.#init();
+			});
 			this.engine?.on(Hls.Events.MEDIA_ATTACHED, () => this.#init());
 			this.engine?.on(Hls.Events.MEDIA_DETACHED, () => this.#destroy());
 			this.engine?.on(Hls.Events.DESTROYING, () => this.#destroy());
@@ -27379,6 +28456,7 @@ function HlsJsTextTracksMixin(BaseClass) {
 		#destroy() {
 			this.#disconnect?.abort();
 			this.#disconnect = null;
+			removeHlsTextTracks(this.target);
 		}
 		#init() {
 			this.#disconnect?.abort();
@@ -27388,7 +28466,7 @@ function HlsJsTextTracksMixin(BaseClass) {
 			if (!engine || !this.target) return;
 			const media = this.target;
 			const onTracksFound = (_event, data) => {
-				this.#clearTracks();
+				removeHlsTextTracks(this.target);
 				for (const trackObj of data.tracks) {
 					const baseTrackObj = trackObj.subtitleTrack ?? trackObj.closedCaptions;
 					const idx = engine.subtitleTracks.findIndex(({ lang, name, type }) => {
@@ -27435,11 +28513,7 @@ function HlsJsTextTracksMixin(BaseClass) {
 			signal.addEventListener("abort", () => {
 				engine.off(Hls.Events.NON_NATIVE_TEXT_TRACKS_FOUND, onTracksFound);
 				engine.off(Hls.Events.CUES_PARSED, onCuesParsed);
-				this.#clearTracks();
 			}, { once: true });
-		}
-		#clearTracks() {
-			(this.target?.querySelectorAll?.(`track[${HLS_TRACK_ATTR}]`) ?? []).forEach((trackEl) => trackEl.remove());
 		}
 	}
 	return HlsJsTextTracks;
@@ -27456,8 +28530,7 @@ function addTextTrack(mediaEl, kind, label, lang, id, defaultTrack) {
 	mediaEl.append(trackEl);
 	return trackEl.track;
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/rendition-event.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/rendition-event.js
 var RenditionEvent = class extends Event {
 	rendition;
 	constructor(type, init) {
@@ -27465,8 +28538,7 @@ var RenditionEvent = class extends Event {
 		this.rendition = init.rendition;
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/utils.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/utils.js
 var privateProps = new WeakMap();
 function getPrivate(instance) {
 	return privateProps.get(instance) ?? setPrivate(instance, {});
@@ -27476,8 +28548,7 @@ function setPrivate(instance, props) {
 	if (!saved) privateProps.set(instance, saved = {});
 	return Object.assign(saved, props);
 }
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/audio-rendition-list.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/audio-rendition-list.js
 function addRendition$1(track, rendition) {
 	const renditionList = getPrivate(track).media?.deref()?.audioRenditions;
 	getPrivate(rendition).media = getPrivate(track).media;
@@ -27576,8 +28647,7 @@ var AudioRenditionList = class extends EventTarget {
 		}
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/audio-rendition.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/audio-rendition.js
 var AudioRendition = class {
 	src;
 	id;
@@ -27593,8 +28663,7 @@ var AudioRendition = class {
 		selectedChanged$2(this);
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/change-event.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/change-event.js
 var TrackEvent = class extends Event {
 	track;
 	constructor(type, init) {
@@ -27602,8 +28671,7 @@ var TrackEvent = class extends Event {
 		this.track = init.track;
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/audio-track-list.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/audio-track-list.js
 function addAudioTrack(media, track) {
 	const trackList = media.audioTracks;
 	getPrivate(track).media = new WeakRef(media);
@@ -27695,8 +28763,7 @@ var AudioTrackList = class extends EventTarget {
 		}
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/audio-track.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/audio-track.js
 var AudioTrack = class {
 	id;
 	kind;
@@ -27724,8 +28791,7 @@ var AudioTrack = class {
 		enabledChanged(this);
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/video-rendition-list.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/video-rendition-list.js
 function addRendition(track, rendition) {
 	const renditionList = getPrivate(track).media?.deref()?.videoRenditions;
 	getPrivate(rendition).media = getPrivate(track).media;
@@ -27834,8 +28900,7 @@ var VideoRenditionList = class extends EventTarget {
 		}
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/video-rendition.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/video-rendition.js
 var VideoRendition = class {
 	src;
 	id;
@@ -27863,8 +28928,7 @@ var VideoRendition = class {
 		activeChanged(this);
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/video-track-list.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/video-track-list.js
 function addVideoTrack(media, track) {
 	const trackList = media.videoTracks;
 	getPrivate(track).media = new WeakRef(media);
@@ -27966,8 +29030,7 @@ var VideoTrackList = class extends EventTarget {
 		}
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/video-track.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/video-track.js
 var VideoTrack = class {
 	id;
 	kind;
@@ -27999,8 +29062,7 @@ var VideoTrack = class {
 		selectedChanged(this);
 	}
 };
-//#endregion
-//#region node_modules/@videojs/media/dist/default/core/media-tracks/mixin.js
+// node_modules/@videojs/media/dist/default/core/media-tracks/mixin.js
 var HTMLMediaElementConstructor = globalThis.HTMLMediaElement;
 var nativeVideoTracksFn = getBaseMediaTracksFn(HTMLMediaElementConstructor, "video");
 var nativeAudioTracksFn = getBaseMediaTracksFn(HTMLMediaElementConstructor, "audio");
@@ -28151,8 +29213,7 @@ function getAudioTracks(media) {
 	}
 	return tracks;
 }
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/hls-js-only.js
+// node_modules/@videojs/hlsjs-video/dist/default/hls-js-only.js
 var defaultHlsConfig = {
 	backBufferLength: 30,
 	renderTextTracksNatively: false,
@@ -28176,7 +29237,8 @@ var HlsJsOnlyAdapterCore = class extends HTMLVideoAdapter {
 		};
 		this.#engine = new Hls({
 			...config,
-			capLevelController: createCapLevelController(this.#capPolicy, config.capLevelController)
+			capLevelController: createCapLevelController(this.#capPolicy, config.capLevelController),
+			...withRequestCredentials(config, () => this.target?.crossOrigin)
 		});
 		setupDrm(this.#engine);
 	}
@@ -28229,10 +29291,9 @@ var HlsJsOnlyAdapterCore = class extends HTMLVideoAdapter {
 		this.#engine = null;
 	}
 };
-var HlsJsOnlyAdapterComposed = HlsJsAirPlayMixin(HlsJsPreloadMixin(HlsJsLiveMixin(HlsJsStreamTypeMixin(HlsJsMediaTracksMixin(HlsJsMetadataTracksMixin(HlsJsTextTracksMixin(HlsJsErrorsMixin(MediaTracksMixin(HlsJsOnlyAdapterCore)))))))));
+var HlsJsOnlyAdapterComposed = HlsJsAirPlayMixin(HlsJsPreloadMixin(HlsJsLiveMixin(HlsJsStreamTypeMixin(HlsJsMediaTracksMixin(HlsJsChaptersMixin(HlsJsMetadataTracksMixin(HlsJsTextTracksMixin(HlsJsErrorsMixin(MediaTracksMixin(HlsJsOnlyAdapterCore))))))))));
 var HlsJsOnlyAdapter = class extends HlsJsOnlyAdapterComposed {};
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/fairplay.js
+// node_modules/@videojs/native-hls-video/dist/default/fairplay.js
 var FAIRPLAY_LEGACY_KEY_SYSTEM = "com.apple.fps.1_0";
 var FAIRPLAY_CONTENT_TYPE = "application/vnd.apple.mpegurl";
 var NativeHlsDrmErrors = {
@@ -28288,8 +29349,136 @@ async function requestLicenseKey({ config, signal }, spc) {
 	if (!response.ok) throw createDrmError(NativeHlsDrmMessages.LICENSE_REQUEST_FAILED, NativeHlsDrmErrors.LICENSE_REQUEST_FAILED);
 	return new Uint8Array(await response.arrayBuffer());
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/fairplay-eme.js
+// node_modules/@videojs/native-hls-video/dist/default/m3u8-utils.js
+function looksLikeM3u8(src) {
+	return src.toLowerCase().includes(".m3u8");
+}
+function isMultivariantPlaylist(playlist) {
+	return playlist.includes("#EXT-X-STREAM-INF");
+}
+function resolveFirstMediaPlaylistUrl(multivariant, baseUrl) {
+	const lines = multivariant.split(/\r?\n/);
+	const start = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
+	if (start === -1) return null;
+	const uri = lines.slice(start + 1).map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
+	if (!uri) return null;
+	try {
+		return new URL(uri, baseUrl).toString();
+	} catch {
+		return null;
+	}
+}
+function attributePattern(name) {
+	return new RegExp(String.raw`(?:^|[:,\s])${name}\s*=\s*([0-9.]+)\s*(?=[,]|$)`, "i");
+}
+var PART_TARGET = attributePattern("PART-TARGET");
+var HOLD_BACK = attributePattern("HOLD-BACK");
+var PART_HOLD_BACK = attributePattern("PART-HOLD-BACK");
+function readAttribute(line, pattern) {
+	const match = pattern.exec(line);
+	if (!match) return void 0;
+	const value = Number(match[1]);
+	return Number.isFinite(value) ? value : void 0;
+}
+function parseStreamInfo(playlist) {
+	const lines = playlist.split(/\r?\n/);
+	let playlistType;
+	let hasEndList = false;
+	let targetDuration;
+	let partTarget;
+	let holdBack;
+	let partHoldBack;
+	for (const raw of lines) {
+		const line = raw.trim();
+		if (line.startsWith("#EXT-X-PLAYLIST-TYPE:")) playlistType = line.slice(21).trim().toUpperCase();
+		else if (line === "#EXT-X-ENDLIST") hasEndList = true;
+		else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
+			const value = Number(line.slice(22));
+			if (Number.isFinite(value)) targetDuration = value;
+		} else if (line.startsWith("#EXT-X-PART-INF")) partTarget = readAttribute(line, PART_TARGET) ?? partTarget;
+		else if (line.startsWith("#EXT-X-SERVER-CONTROL")) {
+			partHoldBack = readAttribute(line, PART_HOLD_BACK) ?? partHoldBack;
+			holdBack = readAttribute(line, HOLD_BACK) ?? holdBack;
+		}
+	}
+	if (playlistType === "VOD" || hasEndList) return {
+		targetLiveWindow: NaN,
+		liveEdgeStartOffset: void 0
+	};
+	return {
+		targetLiveWindow: playlistType === "EVENT" ? Number.POSITIVE_INFINITY : 0,
+		liveEdgeStartOffset: partTarget !== void 0 ? partHoldBack || partTarget * 2 : holdBack || (targetDuration !== void 0 ? targetDuration * 3 : void 0)
+	};
+}
+async function fetchPlaylist(url, init) {
+	const response = await fetch(url, init);
+	if (!response.ok) throw new Error(`Failed to fetch playlist (${response.status}): ${url}`);
+	return {
+		text: await response.text(),
+		url: response.url || url
+	};
+}
+async function getStreamInfoFromSrc(src, signal) {
+	const init = signal ? { signal } : {};
+	const { text, url } = await fetchPlaylist(src, init);
+	if (!isMultivariantPlaylist(text)) return parseStreamInfo(text);
+	const mediaUrl = resolveFirstMediaPlaylistUrl(text, url);
+	if (!mediaUrl) throw new Error("No media playlist URL found in multivariant playlist");
+	return parseStreamInfo((await fetchPlaylist(mediaUrl, init)).text);
+}
+// node_modules/@videojs/native-hls-video/dist/default/chapters.js
+function NativeHlsChaptersMixin(BaseClass) {
+	class NativeHlsChapters extends BaseClass {
+		#disconnect = null;
+		#request = null;
+		#currentSrc = "";
+		attach(target) {
+			super.attach(target);
+			this.#init(target);
+		}
+		detach() {
+			this.#destroy();
+			super.detach?.();
+		}
+		destroy() {
+			this.#destroy();
+			super.destroy?.();
+		}
+		#destroy() {
+			this.#disconnect?.abort();
+			this.#disconnect = null;
+			this.#reset();
+		}
+		#reset() {
+			this.#request?.abort();
+			this.#request = null;
+			this.#currentSrc = "";
+		}
+		#init(target) {
+			this.#destroy();
+			this.#disconnect = new AbortController();
+			const { signal } = this.#disconnect;
+			target.addEventListener("loadstart", () => this.#refresh(target), { signal });
+			target.addEventListener("emptied", () => this.#reset(), { signal });
+			if (target.currentSrc || target.src) this.#refresh(target);
+		}
+		async #refresh(target) {
+			const src = target.currentSrc || target.src;
+			if (!src || !looksLikeM3u8(src) || src === this.#currentSrc) return;
+			this.#reset();
+			this.#currentSrc = src;
+			const request = this.#request = new AbortController();
+			try {
+				const playlist = await fetchPlaylist(src, { signal: request.signal });
+				if (request.signal.aborted || !isMultivariantPlaylist(playlist.text)) return;
+				const url = findSessionDataUri(playlist.text, APPLE_HLS_CHAPTERS_DATA_ID, playlist.url);
+				if (url) loadChaptersTracks(target, url, request.signal);
+			} catch {}
+		}
+	}
+	return NativeHlsChapters;
+}
+// node_modules/@videojs/native-hls-video/dist/default/fairplay-eme.js
 var FAIRPLAY_CONFIGURATION = {
 	initDataTypes: ["skd"],
 	videoCapabilities: [{
@@ -28379,8 +29568,7 @@ function createFairPlayEme(context, options = {}) {
 function isAirPlayUnsupported(media, cause) {
 	return cause instanceof DOMException && cause.name === "NotSupportedError" && !!media.webkitCurrentPlaybackTargetIsWireless;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/fairplay-webkit.js
+// node_modules/@videojs/native-hls-video/dist/default/fairplay-webkit.js
 function supportsWebKitFairPlay(media) {
 	return "WebKitMediaKeys" in globalThis && "webkitSetMediaKeys" in media;
 }
@@ -28470,8 +29658,7 @@ function toUtf16LE(value) {
 	for (let i = 0; i < value.length; i++) view.setUint16(i * 2, value.charCodeAt(i), true);
 	return bytes;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/drm.js
+// node_modules/@videojs/native-hls-video/dist/default/drm.js
 function NativeHlsDrmMixin(BaseClass) {
 	class NativeHlsDrm extends BaseClass {
 		#disconnect = null;
@@ -28558,8 +29745,7 @@ function NativeHlsDrmMixin(BaseClass) {
 	}
 	return NativeHlsDrm;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/errors.js
+// node_modules/@videojs/native-hls-video/dist/default/errors.js
 function NativeHlsErrorsMixin(BaseClass) {
 	class NativeHlsErrors extends BaseClass {
 		#disconnect = null;
@@ -28596,6 +29782,7 @@ function NativeHlsErrorsMixin(BaseClass) {
 			this.#disconnect = new AbortController();
 			const signal = this.#disconnect.signal;
 			target.addEventListener("error", (event) => {
+				if (event.target !== target) return;
 				event.stopImmediatePropagation();
 				const native = target.error;
 				if (!native) return;
@@ -28613,74 +29800,7 @@ function NativeHlsErrorsMixin(BaseClass) {
 	}
 	return NativeHlsErrors;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/m3u8-utils.js
-function looksLikeM3u8(src) {
-	return src.toLowerCase().includes(".m3u8");
-}
-function isMultivariantPlaylist(playlist) {
-	return playlist.includes("#EXT-X-STREAM-INF");
-}
-function resolveFirstMediaPlaylistUrl(multivariant, baseUrl) {
-	const lines = multivariant.split(/\r?\n/);
-	const start = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
-	if (start === -1) return null;
-	const uri = lines.slice(start + 1).map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
-	if (!uri) return null;
-	try {
-		return new URL(uri, baseUrl).toString();
-	} catch {
-		return null;
-	}
-}
-function parseStreamInfo(playlist) {
-	const lines = playlist.split(/\r?\n/);
-	let playlistType;
-	let hasEndList = false;
-	let targetDuration;
-	let partTarget;
-	for (const raw of lines) {
-		const line = raw.trim();
-		if (line.startsWith("#EXT-X-PLAYLIST-TYPE:")) playlistType = line.slice(21).trim().toUpperCase();
-		else if (line === "#EXT-X-ENDLIST") hasEndList = true;
-		else if (line.startsWith("#EXT-X-TARGETDURATION:")) {
-			const value = Number(line.slice(22));
-			if (Number.isFinite(value)) targetDuration = value;
-		} else if (line.startsWith("#EXT-X-PART-INF")) {
-			const match = /PART-TARGET\s*=\s*([0-9.]+)/i.exec(line);
-			if (match) {
-				const value = Number(match[1]);
-				if (Number.isFinite(value)) partTarget = value;
-			}
-		}
-	}
-	if (playlistType === "VOD" || hasEndList) return {
-		targetLiveWindow: NaN,
-		liveEdgeStartOffset: void 0
-	};
-	return {
-		targetLiveWindow: playlistType === "EVENT" ? Number.POSITIVE_INFINITY : 0,
-		liveEdgeStartOffset: partTarget !== void 0 ? partTarget * 2 : targetDuration !== void 0 ? targetDuration * 3 : void 0
-	};
-}
-async function fetchPlaylist(url, init) {
-	const response = await fetch(url, init);
-	if (!response.ok) throw new Error(`Failed to fetch playlist (${response.status}): ${url}`);
-	return {
-		text: await response.text(),
-		url: response.url || url
-	};
-}
-async function getStreamInfoFromSrc(src, signal) {
-	const init = signal ? { signal } : {};
-	const { text, url } = await fetchPlaylist(src, init);
-	if (!isMultivariantPlaylist(text)) return parseStreamInfo(text);
-	const mediaUrl = resolveFirstMediaPlaylistUrl(text, url);
-	if (!mediaUrl) throw new Error("No media playlist URL found in multivariant playlist");
-	return parseStreamInfo((await fetchPlaylist(mediaUrl, init)).text);
-}
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/live.js
+// node_modules/@videojs/native-hls-video/dist/default/live.js
 function NativeHlsLiveMixin(BaseClass) {
 	class NativeHlsLive extends BaseClass {
 		#targetLiveWindow = NaN;
@@ -28753,8 +29873,7 @@ function NativeHlsLiveMixin(BaseClass) {
 	}
 	return NativeHlsLive;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/stream-type.js
+// node_modules/@videojs/native-hls-video/dist/default/stream-type.js
 function NativeHlsStreamTypeMixin(BaseClass) {
 	class NativeHlsStreamType extends BaseClass {
 		#streamType = MediaStreamTypes.UNKNOWN;
@@ -28818,8 +29937,7 @@ function NativeHlsStreamTypeMixin(BaseClass) {
 	}
 	return NativeHlsStreamType;
 }
-//#endregion
-//#region node_modules/@videojs/native-hls-video/dist/default/adapter.js
+// node_modules/@videojs/native-hls-video/dist/default/adapter.js
 var NativeHlsAdapterCore = class NativeHlsAdapterCore extends HTMLVideoAdapter {
 	static {
 		this.defaultProps = {
@@ -28874,9 +29992,8 @@ var NativeHlsAdapterCore = class NativeHlsAdapterCore extends HTMLVideoAdapter {
 		if (this.src) target.src = this.src;
 	}
 };
-var NativeHlsAdapter = class extends NativeHlsLiveMixin(NativeHlsStreamTypeMixin(NativeHlsDrmMixin(NativeHlsErrorsMixin(NativeHlsAdapterCore)))) {};
-//#endregion
-//#region node_modules/@videojs/hlsjs-video/dist/default/adapter.js
+var NativeHlsAdapter = class extends NativeHlsChaptersMixin(NativeHlsLiveMixin(NativeHlsStreamTypeMixin(NativeHlsDrmMixin(NativeHlsErrorsMixin(NativeHlsAdapterCore))))) {};
+// node_modules/@videojs/hlsjs-video/dist/default/adapter.js
 var PlaybackTypes = {
 	MSE: "mse",
 	NATIVE: "native"
@@ -28885,6 +30002,14 @@ var ContentTypes = {
 	M3U8: "application/vnd.apple.mpegurl",
 	MP4: "video/mp4"
 };
+var HLS_CONTENT_TYPES = new Set([
+	ContentTypes.M3U8,
+	"application/x-mpegurl",
+	"application/mpegurl",
+	"audio/mpegurl",
+	"audio/x-mpegurl"
+]);
+var MP4_CONTENT_TYPES = new Set([ContentTypes.MP4]);
 var StreamTypes = MediaStreamTypes;
 var HlsMediaEvent = class extends Event {};
 var HlsJsAdapter = class HlsJsAdapter extends HTMLVideoAdapter {
@@ -29022,7 +30147,7 @@ var HlsJsAdapter = class HlsJsAdapter extends HTMLVideoAdapter {
 			this.#prevEngineConfigKey = this.#engineConfigKey();
 			const { type, preferPlayback, drm, engine, maxAutoResolution, capRenditionToPlayerSize, minAutoResolution } = this.#source ?? {};
 			const { hlsJs, nativeHls } = engine ?? {};
-			const contentType = type ?? inferContentType(this.src);
+			const contentType = resolveContentType(type, this.src);
 			const useMse = Hls.isSupported() && contentType === ContentTypes.M3U8 && preferPlayback !== PlaybackTypes.NATIVE;
 			this.#delegate = useMse ? new HlsJsOnlyAdapter({ config: withDrmSystems(hlsJs, drm) }) : this.#createNativeDelegate(drm, nativeHls, hlsJs);
 			bridgeEvents(this.#delegate, this);
@@ -29071,7 +30196,7 @@ var HlsJsAdapter = class HlsJsAdapter extends HTMLVideoAdapter {
 			drm,
 			engine,
 			preferPlayback,
-			contentType: type ?? inferContentType(this.src)
+			contentType: resolveContentType(type, this.src)
 		};
 	}
 	#engineDestroy() {
@@ -29091,19 +30216,22 @@ function withDrmSystems(hlsJs, drm) {
 		drmSystems
 	};
 }
+function resolveContentType(type, src) {
+	if (!type) return inferContentType(src);
+	const normalized = (type.split(";")[0] ?? "").trim().toLowerCase();
+	if (HLS_CONTENT_TYPES.has(normalized)) return ContentTypes.M3U8;
+	if (MP4_CONTENT_TYPES.has(normalized)) return ContentTypes.MP4;
+}
 function inferContentType(src) {
 	if ((src.split(/[?#]/)[0] ?? "").endsWith(".mp4")) return ContentTypes.MP4;
 	return ContentTypes.M3U8;
 }
-//#endregion
-//#region node_modules/@videojs/html/dist/default/media/hlsjs-video/adapter.js
+// node_modules/@videojs/html/dist/default/media/hlsjs-video/adapter.js
 var HlsJsVideo = class extends MediaAttachMixin(CustomMediaElement("video", HlsJsAdapter)) {};
-//#endregion
-//#region node_modules/@videojs/html/dist/default/define/media/hlsjs-video.js
+// node_modules/@videojs/html/dist/default/define/media/hlsjs-video.js
 var HlsJsVideoElement = class extends HlsJsVideo {
 	static {
 		this.tagName = "hlsjs-video";
 	}
 };
 safeDefine(HlsJsVideoElement);
-//#endregion

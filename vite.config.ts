@@ -32,10 +32,6 @@ interface ConfigMap {
 }
 
 const config: ConfigMap = {
-  html: {
-    entry: resolve(import.meta.dirname, "./src/html.ts"),
-    pkg: htmlpkg,
-  },
   player: {
     entry: resolve(import.meta.dirname, "./src/player.ts"),
     pkg: htmlpkg,
